@@ -18,7 +18,9 @@ const DECISIONS = [
 export default function BasrPage() {
   const store = useStore();
   const isBasr = can(store, "basr_decide");
-  const queue = store.cases.filter((c) => c.caseRef.startsWith(store.tenantId === "gu-tenant-001" ? "TT-GU-" : "TT-DU-") && ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
+  const queue = store.live
+    ? store.cases.filter((c) => store.liveBasrQueueRefs.includes(c.caseRef))
+    : store.cases.filter((c) => c.caseRef.startsWith(store.tenantId === "gu-tenant-001" ? "TT-GU-" : "TT-DU-") && ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
   const [decision, setDecision] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
@@ -32,6 +34,7 @@ export default function BasrPage() {
     }
     const d = decision[caseId];
     if (!d) { setMsg("Choose a decision first."); return; }
+    if (store.live) { setMsg("BASR decisions are not yet wired to the live API in this build — nothing was recorded."); return; }
     const rec = store.recordDecision(caseId, d, remarks[caseId] ?? "");
     if (rec) setMsg(`Decision recorded for ${rec.caseRef}: ${d.replace(/_/g, " ")} — reference ${rec.approvalRef}. The case stage, audit log and a notification were updated. There is no auto-approve path; every decision is human.`);
   };

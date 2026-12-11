@@ -13,13 +13,15 @@ export default function DashboardPage() {
   const avgProgress = total ? Math.round(cases.reduce((a, c) => a + c.progressPercent, 0) / total) : 0;
   const byStage = new Map<string, number>();
   cases.forEach((c) => byStage.set(c.currentStageId, (byStage.get(c.currentStageId) ?? 0) + 1));
-  const basrQueue = cases.filter((c) => ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
+  const basrQueue = store.live
+    ? cases.filter((c) => store.liveBasrQueueRefs.includes(c.caseRef))
+    : cases.filter((c) => ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
   const nearComplete = cases.filter((c) => c.progressPercent >= 75);
   const pendingReviews = store.submissions.filter((s) => s.status === "submitted" || s.status === "under_review").length;
   const unread = store.notifications.filter((n) => !n.read).length;
   const role = store.user?.role;
   const roleLabel = store.user?.roleLabel ?? "";
-  const tenantName = store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)";
+  const tenantName = store.live ? "Ghazi University (live tenant)" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)";
   const deptActivity = DEPARTMENTS.map((d) => ({ dept: d, n: cases.filter((c) => c.departmentId === d.id).length }))
     .sort((a, b) => b.n - a.n);
 
@@ -35,15 +37,36 @@ export default function DashboardPage() {
       <div className="mb-6">
         <h1 className="text-[28px] leading-tight font-bold text-navy-900">Welcome, {store.user?.name}</h1>
         <p className="mt-1 text-sm text-muted">
-          {roleLabel} dashboard · {tenantName} · All figures below are computed live from the demo seed and your local actions — nothing is fabricated.
+          {roleLabel} dashboard · {tenantName} · {store.live ? "All figures below are computed from the live API — an empty production database shows zeros, never fabricated numbers." : "All figures below are computed from your data — nothing is fabricated."}
         </p>
       </div>
+
+      {/* Demo mode, nothing loaded yet: explicit opt-in, never automatic. */}
+      {!store.live && cases.length === 0 && !store.demoLoaded ? (
+        <Card className="mb-6 p-6">
+          <p className="text-base font-semibold text-navy-900">No data loaded yet</p>
+          <p className="mt-1 text-sm text-muted">
+            This workspace starts empty. Load the fictional demo dataset to explore the app (15 GU cases, 25 scholars, 8 supervisors — clearly labelled DEMO, stored only in this browser), or sign out and use the live backend instead.
+          </p>
+          <div className="mt-4">
+            <button type="button" onClick={() => store.loadDemoData()} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Load demo data</button>
+          </div>
+        </Card>
+      ) : null}
+
+      {/* Empty production database: honest empty state, not an error. */}
+      {store.live && cases.length === 0 ? (
+        <Card className="mb-6 p-6">
+          <p className="text-base font-semibold text-navy-900">No cases yet</p>
+          <p className="mt-1 text-sm text-muted">The live database is empty — no cases have been created in your tenant yet. Figures below show zeros until real cases exist.</p>
+        </Card>
+      ) : null}
 
       {/* Admin executive overview */}
       {(role === "super_admin" || role === "university_admin") ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[...kpis, { icon: GraduationCap, label: "Supervisors (demo)", value: String(SUPERVISORS.length), sub: "8 fictional supervisors" }].map((m) => (
+            {[...kpis, { icon: GraduationCap, label: store.live ? "Supervisors" : "Supervisors (demo)", value: store.live ? "—" : String(SUPERVISORS.length), sub: store.live ? "Supervisor directory not yet exposed by the API" : "8 fictional supervisors" }].map((m) => (
               <Card key={m.label} className="p-5">
                 <m.icon className="h-5 w-5 text-emerald-700" />
                 <p className="tnum mt-3 text-2xl font-bold text-navy-900">{m.value}</p>

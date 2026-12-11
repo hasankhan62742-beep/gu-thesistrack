@@ -6,7 +6,10 @@ checks are cosmetic only and must never be trusted.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
@@ -18,7 +21,12 @@ from pydantic import BaseModel
 
 SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-only-change-me-in-production")
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+# Short-lived access tokens (Layer 2): 15 minutes by default, env-overridable.
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
+# Login lockout (Layer 1): 5 consecutive failures -> 15-minute lock.
+MAX_FAILED_LOGINS = int(os.environ.get("MAX_FAILED_LOGINS", "5"))
+LOCKOUT_MINUTES = int(os.environ.get("LOCKOUT_MINUTES", "15"))
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 _bearer = HTTPBearer(auto_error=False)
@@ -186,3 +194,123 @@ def permissions_for_roles(roles: Iterable[str]) -> set[str]:
     for role in roles:
         out |= ROLE_PERMISSIONS.get(role, set())
     return out
+
+
+def resolve_student_id(db, user: CurrentUser) -> str | None:
+    """research_students.id for a student user (looked up by users.id).
+
+    The JWT does not always carry student_id (older tokens), so routers
+    resolve it from the database instead of trusting the client.
+    Returns the token's student_id when present, else the DB lookup.
+    """
+    if user.student_id:
+        return user.student_id
+    try:
+        from . import models  # local import: avoids a models <-> auth cycle
+        row = db.query(models.ResearchStudent).filter(
+            models.ResearchStudent.user_id == user.id,
+            models.ResearchStudent.tenant_id == user.tenant_id,
+        ).first()
+        return row.id if row else None
+    except Exception:
+        return None
+
+
+def resolve_supervisor_id(db, user: CurrentUser) -> str | None:
+    """supervisors.id for a supervisor user (looked up by users.id)."""
+    try:
+        from . import models  # local import: avoids a models <-> auth cycle
+        row = db.query(models.Supervisor).filter(
+            models.Supervisor.user_id == user.id,
+            models.Supervisor.tenant_id == user.tenant_id,
+        ).first()
+        return row.id if row else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- refresh tokens
+# Opaque refresh tokens (Layer 2): the raw token is shown to the client
+# exactly once; only its SHA-256 hash is stored. Single-use + rotation:
+# every successful refresh revokes the presented token and issues a new
+# one in the same family. Presenting an already-rotated token is treated
+# as token theft: the whole family is revoked (see verify_refresh_token).
+def _hash_refresh_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def create_refresh_token(db, user_id: str, tenant_id: str) -> tuple[str, "object"]:
+    """Create a refresh token row; returns (raw_token, row). Caller commits."""
+    from . import models  # local import: avoids a models <-> auth cycle
+    raw = secrets.token_urlsafe(48)
+    row = models.RefreshToken(
+        user_id=user_id, tenant_id=tenant_id, family_id=str(uuid.uuid4()),
+        token_hash=_hash_refresh_token(raw),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
+    )
+    db.add(row)
+    db.flush()
+    return raw, row
+
+
+def rotate_refresh_token(db, row) -> tuple[str, "object"]:
+    """Revoke ``row`` and issue its replacement in the same family."""
+    from . import models  # local import: avoids a models <-> auth cycle
+    raw = secrets.token_urlsafe(48)
+    replacement = models.RefreshToken(
+        user_id=row.user_id, tenant_id=row.tenant_id, family_id=row.family_id,
+        token_hash=_hash_refresh_token(raw),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
+    )
+    db.add(replacement)
+    db.flush()
+    row.revoked_at = datetime.now(timezone.utc)
+    row.replaced_by_id = replacement.id
+    return raw, replacement
+
+
+def verify_refresh_token(db, raw: str):
+    """Look up a presented refresh token.
+
+    Returns (row, status) where status is one of:
+      "ok"            — usable; caller should rotate it immediately.
+      "expired"       — past expires_at (or not found: same answer, so a
+                        stolen-token probe learns nothing).
+      "revoked"       — already used / logged out (no rotation recorded).
+      "reuse"         — already rotated: the token was presented AFTER its
+                        replacement was issued, i.e. likely theft. The
+                        caller MUST revoke the whole family + audit it.
+    """
+    from . import models  # local import: avoids a models <-> auth cycle
+    row = db.query(models.RefreshToken).filter(
+        models.RefreshToken.token_hash == _hash_refresh_token(raw)).first()
+    now = datetime.now(timezone.utc)
+    if row is None:
+        return None, "expired"
+    if row.expires_at.tzinfo is None:
+        row.expires_at = row.expires_at.replace(tzinfo=timezone.utc)
+    if row.expires_at <= now:
+        return row, "expired"
+    if row.revoked_at is not None:
+        return row, ("reuse" if row.replaced_by_id else "revoked")
+    return row, "ok"
+
+
+def revoke_refresh_token_family(db, family_id: str) -> None:
+    """Revoke every token in a family (theft response / password change)."""
+    from . import models  # local import: avoids a models <-> auth cycle
+    now = datetime.now(timezone.utc)
+    db.query(models.RefreshToken).filter(
+        models.RefreshToken.family_id == family_id,
+        models.RefreshToken.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)
+
+
+def revoke_all_refresh_tokens(db, user_id: str) -> None:
+    """Revoke every refresh token for a user (password change / logout-all)."""
+    from . import models  # local import: avoids a models <-> auth cycle
+    now = datetime.now(timezone.utc)
+    db.query(models.RefreshToken).filter(
+        models.RefreshToken.user_id == user_id,
+        models.RefreshToken.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)

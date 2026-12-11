@@ -2,11 +2,19 @@
 import { useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
-import { Upload, FileText } from "lucide-react";
+import { Upload, FileText, Download } from "lucide-react";
 
 const CATEGORIES = ["Synopsis", "Thesis draft", "Final thesis", "Progress report", "Declaration", "Annexure", "Other"];
-const MAX_KB = 10 * 1024;
+/** UI label -> API category. "Progress report" and "Other" have no API
+ *  document category, so live uploads require one of the mapped kinds. */
+const API_CATEGORY: Record<string, string> = {
+  Synopsis: "synopsis", "Thesis draft": "thesis", "Final thesis": "thesis",
+  Declaration: "declaration", Annexure: "annexure",
+};
+const MAX_MB_LIVE = 25;
+const MAX_MB_DEMO = 10;
 
 export default function DocumentsPage() {
   const store = useStore();
@@ -14,12 +22,15 @@ export default function DocumentsPage() {
   const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
   const [name, setName] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
+  const [file, setFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState("");
   const [fileType, setFileType] = useState("");
   const [sizeKb, setSizeKb] = useState(0);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
   const [filter, setFilter] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const maxMb = isLiveBackend ? MAX_MB_LIVE : MAX_MB_DEMO;
 
   const docs = store.documents.filter((d) => (filter === "all" || d.status === filter) && cases.some((c) => c.id === d.caseId));
 
@@ -28,31 +39,54 @@ export default function DocumentsPage() {
     if (!f) return;
     const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
     if (!["pdf", "docx"].includes(ext)) { setError(`Only PDF and DOCX files are accepted. “${f.name}” is a .${ext} file.`); return; }
-    if (f.size > MAX_KB * 1024) { setError(`File is ${(f.size / 1024 / 1024).toFixed(1)} MB — the limit is 10 MB.`); return; }
+    if (f.size > maxMb * 1024 * 1024) { setError(`File is ${(f.size / 1024 / 1024).toFixed(1)} MB — the limit is ${maxMb} MB.`); return; }
+    setFile(f);
     setFileName(f.name); setFileType(ext.toUpperCase()); setSizeKb(Math.round(f.size / 1024));
     if (!name) setName(f.name);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(""); setMsg("");
     const c = cases.find((x) => x.id === caseId);
     if (!c) { setError("Choose a case first."); return; }
     if (!name.trim()) { setError("Enter a document name."); return; }
-    if (!fileName) { setError("Choose a PDF or DOCX file first."); return; }
+    if (!fileName || !file) { setError("Choose a PDF or DOCX file first."); return; }
+    if (isLiveBackend) {
+      const apiCategory = API_CATEGORY[category];
+      if (!apiCategory) { setError(`“${category}” has no document category on the live API — choose Synopsis, Thesis draft, Final thesis, Declaration or Annexure for a live upload.`); return; }
+      setBusy(true);
+      const r = await store.uploadDocumentLive(file, c.id, apiCategory);
+      setBusy(false);
+      if (!r.ok) { setError(r.error ?? "Upload failed."); return; }
+      await store.syncLiveData();
+      setMsg(`“${name.trim()}” uploaded to private storage for ${c.caseRef}. Downloads use short-lived signed URLs only.`);
+      setName(""); setFile(null); setFileName(""); setFileType(""); setSizeKb(0);
+      return;
+    }
     store.submitDocument({ caseId: c.id, caseRef: c.caseRef, name: name.trim(), category, fileType, sizeKb, uploadedBy: store.user?.name ?? "Demo user" });
     setMsg(`Document metadata for “${name.trim()}” saved (version recorded). Files are not stored in demo mode — only metadata is kept.`);
-    setName(""); setFileName(""); setFileType(""); setSizeKb(0);
+    setName(""); setFile(null); setFileName(""); setFileType(""); setSizeKb(0);
+  };
+
+  const download = async (id: string, fileName: string) => {
+    setError("");
+    try {
+      const { download_url } = await api.downloadDocument(id);
+      window.open(download_url, "_blank", "noopener");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Could not create a download link for ${fileName}.`);
+    }
   };
 
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Document Center</h1>
-      <p className="mt-1 text-sm text-muted">Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode.</p>
+      <p className="mt-1 text-sm text-muted">{isLiveBackend ? "Uploads go to private storage (PDF / DOCX only, 25 MB limit, content-verified server-side). Downloads use short-lived signed URLs only." : "Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode."}</p>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Upload a document" sub="Metadata is recorded; the file itself is not uploaded to any server in demo mode" />
+          <CardHeader title="Upload a document" sub={isLiveBackend ? "Staged upload: the server verifies size, checksum and content of the stored bytes before the document record is created — a failed check creates nothing" : "Metadata is recorded; the file itself is not uploaded to any server in demo mode"} />
           <form onSubmit={submit} className="space-y-4 px-5 py-4">
             <Field label="Case">
               <select className={inputCls} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
@@ -67,12 +101,12 @@ export default function DocumentsPage() {
                 {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
               </select>
             </Field>
-            <Field label="File (PDF or DOCX, max 10 MB)" hint={fileName ? `Selected: ${fileName} (${fileType}, ${sizeKb} KB)` : "No file selected yet"}>
+            <Field label={`File (PDF or DOCX, max ${maxMb} MB)`} hint={fileName ? `Selected: ${fileName} (${fileType}, ${sizeKb} KB)` : "No file selected yet"}>
               <input type="file" accept=".pdf,.docx" className={inputCls} onChange={(e) => onFile(e.target.files?.[0])} />
             </Field>
             {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
             {msg ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{msg}</p> : null}
-            <Btn type="submit"><Upload className="h-4 w-4" /> Save document metadata</Btn>
+            <Btn type="submit" disabled={busy}><Upload className="h-4 w-4" /> {isLiveBackend ? (busy ? "Uploading…" : "Upload document") : "Save document metadata"}</Btn>
           </form>
         </Card>
 
@@ -92,6 +126,11 @@ export default function DocumentsPage() {
                   <p className="text-sm font-medium text-navy-900">{d.name} <Badge tone={d.status === "approved" ? "green" : d.status === "revision_requested" ? "red" : "amber"}>{d.status.replace("_", " ")}</Badge></p>
                   <p className="text-xs text-muted">{d.caseRef} · v{d.version} · {d.category} · {d.fileType} · {d.sizeKb} KB · by {d.uploadedBy} · {d.uploadedAt.slice(0, 10)}</p>
                 </div>
+                {isLiveBackend ? (
+                  <button type="button" onClick={() => download(d.id, d.name)} className="flex shrink-0 items-center gap-1 rounded-lg border border-line px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-paper" aria-label={`Download ${d.name}`}>
+                    <Download className="h-3.5 w-3.5" /> Download
+                  </button>
+                ) : null}
               </li>
             ))}
             {docs.length === 0 ? <li className="py-4"><Empty title="No documents yet" sub="Upload your first document metadata with the form." /></li> : null}

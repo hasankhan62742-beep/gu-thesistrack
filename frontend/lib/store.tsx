@@ -5,6 +5,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { pushToast } from "./toast";
+import { api as apiClient, isLiveBackend, decodeJwtPayload, MfaRequiredError, type TokenResponse } from "./api-client";
 import {
   CASES, SECOND_TENANT_CASES, STAGES, COMPLIANCE_RULES, SEED_NOTIFICATIONS,
   BASR_MEETING, DEMO_ACCOUNTS, EXAMINER_ASSIGNMENTS,
@@ -16,7 +17,7 @@ export const STORE_KEY = "gu-thesistrack-v1";
 export interface SessionUser { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string; }
 export interface AppDocument { id: string; caseId: string; caseRef: string; name: string; category: string; fileType: string; sizeKb: number; version: number; status: "pending_review" | "approved" | "revision_requested"; uploadedBy: string; uploadedAt: string; }
 export interface Submission { id: string; caseId: string; caseRef: string; kind: "synopsis" | "thesis_draft" | "final_thesis"; title: string; submittedBy: string; submittedAt: string; status: "submitted" | "under_review" | "approved" | "revision_requested"; reviewer?: string; reviewNote?: string; reviewedAt?: string; documentVersion?: number; }
-export interface ProgressReport { id: string; caseId: string; caseRef: string; period: string; literature: number; methodology: number; data: number; analysis: number; writing: number; supervisorFeedback?: string; meetingDate?: string; createdBy: string; createdAt: string; }
+export interface ProgressReport { id: string; caseId: string; caseRef: string; period: string; literature: number; methodology: number; data: number; analysis: number; writing: number; supervisorFeedback?: string; meetingDate?: string; createdBy: string; createdAt: string; content?: string; }
 export interface MeetingRecord { id: string; caseId: string; caseRef: string; date: string; notes: string; recordedBy: string; }
 export interface Viva { id: string; caseId: string; caseRef: string; date: string; time: string; venue: string; committee: string; outcome?: string; corrections?: string; recordedBy?: string; }
 export interface BasrDecision { id: string; caseId: string; caseRef: string; meetingRef: string; decision: string; approvalRef: string; decisionMaker: string; remarks: string; date: string; }
@@ -32,6 +33,13 @@ export interface EscalationSettings { supervisorReviewDays: number; basrQueueDay
 export interface StoreState {
   user: SessionUser | null;
   tenantId: string;
+  /** True when signed in against the real API (NEXT_PUBLIC_API_URL set).
+   *  Demo-only features (role/tenant switchers, demo login) are disabled. */
+  live: boolean;
+  /** True once the user explicitly chose "Load demo data" (demo mode only). */
+  demoLoaded: boolean;
+  /** Case refs from the real GET /basr/queue endpoint (live mode only). */
+  liveBasrQueueRefs: string[];
   cases: ResearchCase[];
   stages: WorkflowStage[];
   rules: ComplianceRule[];
@@ -59,8 +67,30 @@ const seedNotifications: AppNotification[] = SEED_NOTIFICATIONS.map((n, i) => ({
 }));
 
 function initialState(): StoreState {
+  // Production starts EMPTY: no cases, no notifications, no tickets.
+  // Fictional demo data is loaded only when the user explicitly chooses
+  // "Load demo data" (loadDemoData). Stages/rules are configuration, not
+  // data, so they come from the code catalogue.
   return {
-    user: null, tenantId: "gu-tenant-001",
+    user: null, tenantId: "gu-tenant-001", live: false, demoLoaded: false, liveBasrQueueRefs: [],
+    cases: [],
+    stages: STAGES, rules: COMPLIANCE_RULES,
+    documents: [], submissions: [], progressReports: [], meetings: [], vivas: [],
+    basrDecisions: [],
+    notifications: [],
+    tickets: [],
+    audit: [],
+    evaluations: [], similarityReports: [], comments: [],
+    escalation: { supervisorReviewDays: 14, basrQueueDays: 21, vivaSchedulingDays: 21, deadlineWarningDays: 3 },
+    basrCounter: 1, deniedAttempts: 0,
+  };
+}
+
+/** The fictional demo seed — used ONLY via the explicit "Load demo data"
+ *  action (demo mode, NEXT_PUBLIC_API_URL unset). Never auto-loaded. */
+function seedState(): StoreState {
+  return {
+    user: null, tenantId: "gu-tenant-001", live: false, demoLoaded: true, liveBasrQueueRefs: [],
     cases: [...CASES, ...SECOND_TENANT_CASES],
     stages: STAGES, rules: COMPLIANCE_RULES,
     documents: [], submissions: [], progressReports: [], meetings: [], vivas: [],
@@ -79,7 +109,10 @@ function initialState(): StoreState {
 }
 
 export function visibleCases(state: StoreState): ResearchCase[] {
-  const tenantCases = state.cases.filter((c) =>
+  // Live mode: the backend already scopes by tenant + role, so no
+  // client-side tenant-prefix filtering (live tenant ids are UUIDs, and
+  // live case refs must not be filtered by demo prefixes).
+  const tenantCases = state.live ? state.cases : state.cases.filter((c) =>
     state.tenantId === "gu-tenant-001" ? c.caseRef.startsWith("TT-GU-") : c.caseRef.startsWith("TT-DU-"));
   const u = state.user;
   if (!u) return [];
@@ -114,6 +147,16 @@ export function can(state: StoreState, action: string): boolean {
 
 interface StoreApi extends StoreState {
   login: (username: string, password: string) => { ok: boolean; error?: string };
+  /** Real JWT login against the API (live mode only). */
+  loginLive: (email: string, password: string) => Promise<{ ok: boolean; error?: string; mfaRequired?: boolean; mfaToken?: string }>;
+  /** Complete an MFA-challenged live login with the 6-digit TOTP code. */
+  verifyMfaLive: (mfaToken: string, totpCode: string, email: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Pull cases/notifications/progress/meetings/tickets/documents from the API. */
+  syncLiveData: () => Promise<void>;
+  /** Upload a real file to the API (live mode only). Returns the server verdict. */
+  uploadDocumentLive: (file: File, caseId: string, category: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Explicit opt-in (demo mode only): load the fictional seed. Never automatic. */
+  loadDemoData: () => void;
   logout: () => void;
   switchRole: (username: string) => void;
   switchTenant: (tenantId: string) => void;
@@ -129,9 +172,9 @@ interface StoreApi extends StoreState {
   recordVivaOutcome: (id: string, outcome: string, corrections: string) => void;
   submitDocument: (d: Omit<AppDocument, "id" | "uploadedAt" | "version" | "status">) => void;
   createSubmission: (s: Omit<Submission, "id" | "submittedAt" | "status">) => void;
-  addProgress: (p: Omit<ProgressReport, "id" | "createdAt">) => void;
-  addMeeting: (m: Omit<MeetingRecord, "id">) => void;
-  addTicket: (subject: string, category: string, text: string) => void;
+  addProgress: (p: Omit<ProgressReport, "id" | "createdAt">) => Promise<{ ok: boolean; error?: string }>;
+  addMeeting: (m: Omit<MeetingRecord, "id">) => Promise<{ ok: boolean; error?: string }>;
+  addTicket: (subject: string, category: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   respondTicket: (id: string, text: string) => void;
   setTicketStatus: (id: string, status: Ticket["status"]) => void;
   addComment: (caseId: string, text: string) => void;
@@ -154,7 +197,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as StoreState;
-        setState({ ...initialState(), ...parsed, stages: parsed.stages?.length ? parsed.stages : STAGES, rules: parsed.rules?.length ? parsed.rules : COMPLIANCE_RULES });
+        // Live mode: a persisted demo user is not a session — the JWT lives
+        // in sessionStorage and dies with the tab. Without it, sign out.
+        if (isLiveBackend && typeof window !== "undefined" && !window.sessionStorage.getItem("tt_token")) {
+          setState({ ...initialState(), stages: parsed.stages?.length ? parsed.stages : STAGES, rules: parsed.rules?.length ? parsed.rules : COMPLIANCE_RULES });
+        } else {
+          setState({ ...initialState(), ...parsed, stages: parsed.stages?.length ? parsed.stages : STAGES, rules: parsed.rules?.length ? parsed.rules : COMPLIANCE_RULES });
+        }
       }
     } catch { /* corrupted demo state: start fresh */ }
     setHydrated(true);
@@ -170,9 +219,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const pushAudit = (s: StoreState, action: string, detail: string, caseRef?: string): StoreState => ({
       ...s, audit: [{ id: uid("aud"), at: now(), actor: s.user?.name ?? "Anonymous (demo)", role: s.user?.role ?? "none", action, caseRef, detail }, ...s.audit],
     });
-    return {
+    /** Shared tail of a successful live login (password-only or after MFA):
+     *  builds the session user from the JWT claims + /auth/me and records
+     *  the login in the local audit trail. */
+    const completeLiveLogin = async (tok: TokenResponse, email: string) => {
+      const claims = decodeJwtPayload(tok.access_token);
+      const me = await apiClient.me().catch(() => null);
+      const roles = (Array.isArray(claims.roles) ? claims.roles : tok.roles) as string[];
+      const role = (roles.find((r) => DEMO_ACCOUNTS.some((a) => a.role === r)) ?? roles[0] ?? "student") as RoleId;
+      const acc = DEMO_ACCOUNTS.find((a) => a.role === role);
+      const name = (me?.full_name && me.full_name !== me.email ? me.full_name : null)
+        ?? email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      const user: SessionUser = {
+        username: email.trim(), role, roleLabel: acc?.roleLabel ?? role.replace(/_/g, " "),
+        name, email: email.trim(),
+        studentId: typeof claims.student_id === "string" ? claims.student_id : undefined,
+      };
+      setState((s) => pushAudit({ ...s, user, tenantId: tok.tenant_id, live: true, demoLoaded: false },
+        "login", `Live login as ${user.roleLabel} (${email.trim()}). Real JWT auth.`));
+    };
+    const built: StoreApi = {
       ...state,
       login: (username, password) => {
+        if (isLiveBackend) return { ok: false, error: "Live mode: sign in with your university email and password (real JWT login), not a demo account." };
         const acc = DEMO_ACCOUNTS.find((a) => a.username === username.trim().toLowerCase());
         if (!acc) return { ok: false, error: "Unknown demo account. Pick one from the list on the login page." };
         if (password !== "demo123") return { ok: false, error: "Wrong demo password. All demo accounts use demo123." };
@@ -180,14 +249,126 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setState((s) => pushAudit({ ...s, user }, "login", `Demo login as ${acc.roleLabel} (${acc.username}). DEMO AUTH — not real authentication.`));
         return { ok: true };
       },
-      logout: () => setState((s) => pushAudit({ ...s, user: null }, "logout", "Demo logout.")),
+      loginLive: async (email, password) => {
+        if (!isLiveBackend) return { ok: false, error: "Live backend not configured — set NEXT_PUBLIC_API_URL." };
+        try {
+          const tok = await apiClient.login(email.trim(), password);
+          await completeLiveLogin(tok, email.trim());
+          return { ok: true };
+        } catch (e) {
+          if (e instanceof MfaRequiredError) return { ok: false, mfaRequired: true, mfaToken: e.mfaToken };
+          return { ok: false, error: e instanceof Error ? e.message : "Login failed." };
+        }
+      },
+      verifyMfaLive: async (mfaToken, totpCode, email) => {
+        if (!isLiveBackend) return { ok: false, error: "Live backend not configured — set NEXT_PUBLIC_API_URL." };
+        try {
+          const tok = await apiClient.verifyMfa(mfaToken, totpCode);
+          await completeLiveLogin(tok, email.trim());
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : "Two-factor verification failed." };
+        }
+      },
+      syncLiveData: async () => {
+        if (!isLiveBackend) return;
+        try {
+          const [cases, notifications, reports, meetings, tickets, docs, queue] = await Promise.all([
+            apiClient.listCases(1, 100), apiClient.listNotifications().catch(() => []),
+            apiClient.listProgressReports().catch(() => []), apiClient.listMeetings().catch(() => []),
+            apiClient.listTickets().catch(() => []), apiClient.listDocuments().catch(() => []),
+            apiClient.listBasrQueue().catch(() => []),
+          ]);
+          // The API does not yet return a workflow-stage id for a case
+          // (current_stage_id is null until a transition is recorded), so
+          // the displayed stage is derived from progress percent with the
+          // same (order-1)/28 formula the workflow engine uses. Documented
+          // in frontend/README.md; BASR queue uses the real /basr/queue
+          // endpoint instead of the derived stage.
+          const stageIdFor = (c: { current_stage_id: string | null; progress_percent: number }) => {
+            if (c.current_stage_id && /^stage-\d{2}$/.test(c.current_stage_id)) return c.current_stage_id;
+            const order = Math.min(28, Math.max(1, Math.round((c.progress_percent / 100) * 28) + 1));
+            return `stage-${String(order).padStart(2, "0")}`;
+          };
+          const mappedCases: ResearchCase[] = cases.map((c) => ({
+            id: c.id, caseRef: c.case_ref, studentId: c.student_id,
+            studentName: `Scholar ${c.student_id.slice(0, 8)}`, registrationNo: "",
+            supervisorId: "", supervisorName: "", title: c.title, researchArea: "",
+            currentStageId: stageIdFor(c), status: c.current_status,
+            progressPercent: c.progress_percent, departmentId: "", programId: "",
+          }));
+          const refOf = (caseId: string) => mappedCases.find((x) => x.id === caseId)?.caseRef ?? "";
+          const pct = (content: string, label: string) => {
+            const m = content.match(new RegExp(`${label} (\\d+)%`));
+            return m ? Number(m[1]) : 0;
+          };
+          setState((s) => ({
+            ...s,
+            cases: mappedCases,
+            liveBasrQueueRefs: queue.map((q) => q.case_ref),
+            notifications: notifications.map((n) => ({
+              id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
+              eventType: n.event_type, channel: n.channel, title: n.title, body: n.body,
+              status: n.status, read: n.read_at !== null, createdAt: n.created_at ?? "", simulated: false,
+            })),
+            progressReports: reports.map((r) => ({
+              id: r.id, caseId: r.case_id, caseRef: refOf(r.case_id), period: r.period_label,
+              literature: pct(r.content, "Literature"), methodology: pct(r.content, "Methodology"),
+              data: pct(r.content, "Data"), analysis: pct(r.content, "Analysis"), writing: pct(r.content, "Writing"),
+              supervisorFeedback: r.supervisor_feedback ?? undefined, createdBy: r.submitted_by,
+              createdAt: r.submitted_at, content: r.content,
+            })),
+            meetings: meetings.map((m) => ({
+              id: m.id, caseId: m.case_id, caseRef: refOf(m.case_id),
+              date: (m.meeting_date ?? "").slice(0, 10), notes: m.notes ?? "", recordedBy: m.supervisor_id,
+            })),
+            tickets: tickets.map((t) => ({
+              id: t.id, subject: t.subject, category: "General",
+              status: t.status === "closed" ? "resolved" : (t.status as "open" | "in_progress" | "resolved"),
+              createdBy: t.user_id, createdAt: "",
+              messages: [{ by: t.user_id, text: t.description, at: "" }],
+            })),
+            documents: docs.map((d) => ({
+              id: d.id, caseId: d.case_id, caseRef: refOf(d.case_id), name: d.file_name,
+              category: d.category, fileType: d.mime_type.includes("pdf") ? "PDF" : "DOCX",
+              sizeKb: Math.round(d.file_size_bytes / 1024), version: d.version,
+              status: "pending_review" as const, uploadedBy: d.uploaded_by, uploadedAt: d.uploaded_at,
+            })),
+          }));
+        } catch (e) {
+          pushToast(`Could not load live data: ${e instanceof Error ? e.message : "API error"}`, "error");
+        }
+      },
+      uploadDocumentLive: async (file, caseId, category) => {
+        if (!isLiveBackend) return { ok: false, error: "Live backend not configured." };
+        const c = state.cases.find((x) => x.id === caseId);
+        if (!c) return { ok: false, error: "Case not found." };
+        try {
+          const doc = await apiClient.uploadDocument(caseId, category, file);
+          pushToast(`“${doc.file_name}” uploaded (v${doc.version}) — stored in private storage.`, "success");
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : "Upload failed." };
+        }
+      },
+      loadDemoData: () => {
+        if (isLiveBackend) { pushToast("Demo data is only available when no live backend is configured.", "error"); return; }
+        const seeded = seedState();
+        setState((s) => pushAudit({ ...seeded, user: s.user },
+          "demo_data_loaded", "Demo data loaded by explicit user choice (Load demo data). Fictional data — DEMO, not real records."));
+        pushToast("Demo data loaded — 15 fictional GU cases, 25 scholars, 8 supervisors. Clearly labelled DEMO.", "success");
+      },
+      logout: () => { try { apiClient.logout(); } catch { /* ignore */ } setState((s) => pushAudit({ ...s, user: null, live: false }, "logout", s.live ? "Live logout (JWT cleared)." : "Demo logout.")); },
       switchRole: (username) => {
+        if (state.live) { pushToast("Role switching is a demo-only feature. In live mode your role comes from your account.", "error"); return; }
         const acc = DEMO_ACCOUNTS.find((a) => a.username === username);
         if (!acc) return;
         const user: SessionUser = { username: acc.username, role: acc.role, roleLabel: acc.roleLabel, name: acc.name, email: acc.email, studentId: acc.studentId, supervisorId: acc.supervisorId };
         setState((s) => pushAudit({ ...s, user }, "role_switch", `Switched demo role to ${acc.roleLabel} (${acc.username}).`));
       },
-      switchTenant: (tenantId) => setState((s) => pushAudit({ ...s, tenantId }, "tenant_switch", `Switched tenant to ${tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}. Visible cases and analytics change with the tenant.`)),
+      switchTenant: (tenantId) => {
+        if (state.live) { pushToast("Tenant switching is a demo-only feature. In live mode your tenant comes from your account.", "error"); return; }
+        setState((s) => pushAudit({ ...s, tenantId }, "tenant_switch", `Switched tenant to ${tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}. Visible cases and analytics change with the tenant.`)); },
       resetDemo: () => { try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } setState(initialState()); },
       logAudit: (action, detail, caseRef) => setState((s) => pushAudit(s, action, detail, caseRef)),
       deny: (action, detail, caseRef) => { pushToast(`Permission denied: ${action}. The attempt was written to the audit log.`, "error"); setState((s) => pushAudit({ ...s, deniedAttempts: s.deniedAttempts + 1 }, "permission_denied", `Denied: ${action} — ${detail}`, caseRef)); },
@@ -195,6 +376,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead: (id) => setState((s) => ({ ...s, notifications: s.notifications.map((x) => x.id === id ? { ...x, read: true } : x) })),
       markAllNotificationsRead: () => setState((s) => ({ ...s, notifications: s.notifications.map((x) => ({ ...x, read: true })) })),
       recordDecision: (caseId, decision, remarks) => {
+        if (state.live) {
+          pushToast("BASR decisions are not yet wired to the API in this build — nothing was recorded. Use the API directly until the BASR workspace is connected.", "error");
+          return null;
+        }
         const c = state.cases.find((x) => x.id === caseId);
         if (!c) return null;
         const ref = `GU-BASR/DEMO/2026/${String(state.basrCounter).padStart(3, "0")}`;
@@ -240,14 +425,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         return ns;
       }),
-      submitDocument: (d) => setState((s) => {
+      submitDocument: (d) => {
+        if (state.live) { pushToast("In live mode, upload the file with the Document Center form — metadata-only saves are disabled.", "error"); return; }
+        setState((s) => {
         const existing = s.documents.filter((x) => x.caseId === d.caseId && x.name === d.name);
         const doc: AppDocument = { ...d, id: uid("doc"), version: existing.length + 1, status: "pending_review", uploadedAt: now() };
         pushToast(`Document metadata saved for ${d.caseRef} (v${doc.version}). Files are not stored in demo mode.`, "success");
         let ns: StoreState = { ...s, documents: [doc, ...s.documents] };
         ns = pushAudit(ns, "document_upload", `Document "${d.name}" (v${doc.version}, ${d.fileType}, ${d.sizeKb} KB) uploaded for ${d.caseRef} as metadata only — files are not stored in demo mode.`, d.caseRef);
         return ns;
-      }),
+        });
+      },
       createSubmission: (s2) => setState((s) => {
         const sub: Submission = { ...s2, id: uid("sub"), submittedAt: now(), status: "submitted" };
         pushToast(`${s2.kind.replace("_", " ")} submitted for ${s2.caseRef}. The supervisor was notified in-app (DEMO — NOT SENT).`, "success");
@@ -260,24 +448,61 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (c) ns = { ...ns, notifications: [{ id: uid("notif"), userId: "", caseId: c.id, caseRef: c.caseRef, eventType: "submission_received", channel: "in_app", title: `${s2.kind.replace("_", " ")} received`, body: `Demo notification: ${s2.kind.replace("_", " ")} for ${c.caseRef} was submitted and the supervisor was notified in-app. DEMO — NOT SENT by WhatsApp/Email.`, status: "sent", read: false, createdAt: now(), simulated: true }, ...ns.notifications] };
         return ns;
       }),
-      addProgress: (p) => setState((s) => {
-        const rep: ProgressReport = { ...p, id: uid("prog"), createdAt: now() };
-        let ns: StoreState = { ...s, progressReports: [rep, ...s.progressReports] };
-        ns = pushAudit(ns, "progress_report", `Progress report for ${p.caseRef} (${p.period}): Lit ${p.literature}%, Meth ${p.methodology}%, Data ${p.data}%, Analysis ${p.analysis}%, Writing ${p.writing}%.`, p.caseRef);
-        return ns;
-      }),
-      addMeeting: (m) => setState((s) => {
-        const rec: MeetingRecord = { ...m, id: uid("mtg") };
-        let ns: StoreState = { ...s, meetings: [rec, ...s.meetings] };
-        ns = pushAudit(ns, "meeting_recorded", `Supervision meeting recorded for ${m.caseRef} on ${m.date}.`, m.caseRef);
-        return ns;
-      }),
-      addTicket: (subject, category, text) => setState((s) => {
-        const t: Ticket = { id: uid("tkt"), subject, category, status: "open", createdBy: s.user?.name ?? "Demo user", createdAt: now(), messages: [{ by: s.user?.name ?? "Demo user", text, at: now() }] };
-        let ns: StoreState = { ...s, tickets: [t, ...s.tickets] };
-        ns = pushAudit(ns, "ticket_created", `Support ticket created: "${subject}" (${category}).`);
-        return ns;
-      }),
+      addProgress: async (p) => {
+        if (state.live) {
+          const content = `Literature ${p.literature}%, Methodology ${p.methodology}%, Data ${p.data}%, Analysis ${p.analysis}%, Writing ${p.writing}%.${p.supervisorFeedback ? ` Supervisor feedback: ${p.supervisorFeedback}` : ""}`;
+          try {
+            await apiClient.createProgressReport(p.caseId, p.period, content);
+            await built.syncLiveData();
+            return { ok: true };
+          } catch (e) {
+            return { ok: false, error: e instanceof Error ? e.message : "Could not save the progress report." };
+          }
+        }
+        setState((s) => {
+          const rep: ProgressReport = { ...p, id: uid("prog"), createdAt: now() };
+          let ns: StoreState = { ...s, progressReports: [rep, ...s.progressReports] };
+          ns = pushAudit(ns, "progress_report", `Progress report for ${p.caseRef} (${p.period}): Lit ${p.literature}%, Meth ${p.methodology}%, Data ${p.data}%, Analysis ${p.analysis}%, Writing ${p.writing}%.`, p.caseRef);
+          return ns;
+        });
+        return { ok: true };
+      },
+      addMeeting: async (m) => {
+        if (state.live) {
+          try {
+            await apiClient.createMeeting(m.caseId, `${m.date}T10:00:00Z`, m.notes);
+            await built.syncLiveData();
+            return { ok: true };
+          } catch (e) {
+            return { ok: false, error: e instanceof Error ? e.message : "Could not record the meeting." };
+          }
+        }
+        setState((s) => {
+          const rec: MeetingRecord = { ...m, id: uid("mtg") };
+          let ns: StoreState = { ...s, meetings: [rec, ...s.meetings] };
+          ns = pushAudit(ns, "meeting_recorded", `Supervision meeting recorded for ${m.caseRef} on ${m.date}.`, m.caseRef);
+          return ns;
+        });
+        return { ok: true };
+      },
+      addTicket: async (subject, category, text) => {
+        if (state.live) {
+          try {
+            await apiClient.createTicket(subject, text);
+            await built.syncLiveData();
+            return { ok: true };
+          } catch (e) {
+            return { ok: false, error: e instanceof Error ? e.message : "Could not create the ticket." };
+          }
+        }
+        setState((s) => {
+          const t: Ticket = { id: uid("tkt"), subject, category, status: "open", createdBy: s.user?.name ?? "Demo user", createdAt: now(), messages: [{ by: s.user?.name ?? "Demo user", text, at: now() }] };
+          let ns: StoreState = { ...s, tickets: [t, ...s.tickets] };
+          ns = pushAudit(ns, "ticket_created", `Support ticket created: "${subject}" (${category}).`);
+          return ns;
+        });
+        return { ok: true };
+      },
       respondTicket: (id, text) => setState((s) => ({ ...s, tickets: s.tickets.map((t) => t.id === id ? { ...t, messages: [...t.messages, { by: s.user?.name ?? "Support (demo)", text, at: now() }] } : t) })),
       setTicketStatus: (id, status) => setState((s) => ({ ...s, tickets: s.tickets.map((t) => t.id === id ? { ...t, status } : t) })),
       addComment: (caseId, text) => setState((s) => {
@@ -312,6 +537,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return pushAudit(ns, "escalation_settings_updated", `Escalation thresholds updated: ${JSON.stringify(patch)}.`);
       }),
       moveCaseStage: (caseId, targetStageId) => {
+        if (state.live) return { ok: false, error: "Stage transitions are not yet wired to the API in this build — the case was not moved." };
         const c = state.cases.find((x) => x.id === caseId);
         const cur = state.stages.find((x) => x.id === c?.currentStageId);
         const tgt = state.stages.find((x) => x.id === targetStageId);
@@ -326,6 +552,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       },
     };
+    return built;
   }, [state]);
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

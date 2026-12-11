@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 
+from fastapi import Request
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -25,9 +26,17 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
-def get_db():
+def get_db(request: Request = None):
+    """One session per request. On PostgreSQL, installs the RLS session
+    context (app.tenant_id / app.user_id / app.user_role) from the
+    request's Bearer token so the policies in db/migrations/0003_rls.sql
+    bind; on SQLite this is a no-op. Unauthenticated requests get no
+    context and RLS then fails closed for tenant tables (the login
+    endpoint's users SELECT is the single documented exception)."""
     db = SessionLocal()
     try:
+        from .rls import install_rls_context, user_from_bearer
+        install_rls_context(db, user_from_bearer(request))
         yield db
     finally:
         db.close()

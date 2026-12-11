@@ -38,7 +38,13 @@ NOTIFICATION_EVENTS = [
 
 
 @dataclass
-class OutboxMessage:
+class NotificationRecord:
+    """In-memory record of one attempted notification.
+
+    Renamed from OutboxMessage (workstream d, borrow #5) so it cannot be
+    confused with the persistent SQLAlchemy ``OutboxMessage`` model in
+    ``services/outbox.py``. This record is the *result* of a send
+    attempt; the durable queue lives in the outbox tables."""
     event_type: str
     channel: str  # in_app | email | whatsapp | sms
     recipient: str
@@ -56,23 +62,23 @@ class NotificationService:
 
     def __init__(self, mode: str | None = None):
         self.mode = mode or MODE
-        self.outbox: list[OutboxMessage] = []
+        self.outbox: list[NotificationRecord] = []
 
     @property
     def is_live(self) -> bool:
         return self.mode == "live"
 
-    def _record(self, **kw) -> OutboxMessage:
-        msg = OutboxMessage(**kw)
+    def _record(self, **kw) -> NotificationRecord:
+        msg = NotificationRecord(**kw)
         self.outbox.append(msg)
         return msg
 
-    def send_in_app(self, user_id: str, event_type: str, title: str, body: str) -> OutboxMessage:
+    def send_in_app(self, user_id: str, event_type: str, title: str, body: str) -> NotificationRecord:
         return self._record(event_type=event_type, channel="in_app", recipient=user_id,
                             title=title, body=body, status="sent",
                             detail="Stored in-app notification.")
 
-    def send_email(self, email: str, event_type: str, title: str, body: str) -> OutboxMessage:
+    def send_email(self, email: str, event_type: str, title: str, body: str) -> NotificationRecord:
         if not self.is_live or not EMAIL_PROVIDER:
             return self._record(event_type=event_type, channel="email", recipient=email,
                                 title=title, body=body, status="simulated",
@@ -83,7 +89,19 @@ class NotificationService:
                             title=title, body=body, status="failed",
                             detail=f"Unknown EMAIL_PROVIDER={EMAIL_PROVIDER!r} — message NOT sent.")
 
-    def _send_email_resend(self, email: str, event_type: str, title: str, body: str) -> OutboxMessage:
+    def send_email_via_outbox(self, db, tenant_id: str, email: str, event_type: str,
+                            title: str, body: str, dedup_key: str | None = None):
+        """Enqueue an email in the transactional outbox (borrow #5) instead
+        of sending fire-and-forget. Delivery happens in the drain worker,
+        which calls :meth:`_send_email_resend` per claimed message, with
+        retry + dead-lettering. Returns the persistent OutboxMessage row.
+        The caller owns the commit."""
+        from .outbox import enqueue_email
+        return enqueue_email(db, tenant_id=tenant_id, event_type=event_type,
+                             recipient_email=email, title=title, body=body,
+                             dedup_key=dedup_key)
+
+    def _send_email_resend(self, email: str, event_type: str, title: str, body: str) -> NotificationRecord:
         """Real send via the Resend API. Requires RESEND_API_KEY + EMAIL_FROM
         (a verified sender on the Resend account). Never claims delivery
         the provider did not confirm: the provider message id is recorded."""
@@ -118,7 +136,7 @@ class NotificationService:
                                 detail=f"Resend request failed: {exc!r}"[:300])
 
     def send_whatsapp(self, phone: str, event_type: str, title: str, body: str,
-                      consent: bool = False, verified: bool = False) -> OutboxMessage:
+                      consent: bool = False, verified: bool = False) -> NotificationRecord:
         if not consent or not verified:
             return self._record(event_type=event_type, channel="whatsapp", recipient=phone,
                                 title=title, body=body, status="failed",
@@ -132,7 +150,7 @@ class NotificationService:
                             detail="Queued via Meta WhatsApp Business Cloud API (live mode).")
 
     def notify_stage_change(self, user_ids: list[str], case_ref: str, stage_name: str,
-                            owner: str, deadline: str) -> list[OutboxMessage]:
+                            owner: str, deadline: str) -> list[NotificationRecord]:
         body = (f"GU ThesisTrack update — {case_ref}\nNow: {stage_name}\n"
                 f"With: {owner}\nDeadline: {deadline}\nRef: {case_ref}")
         return [self.send_in_app(uid, "stage_change", f"Thesis update: {case_ref}", body)

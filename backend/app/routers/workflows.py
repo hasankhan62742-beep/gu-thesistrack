@@ -15,6 +15,11 @@ def list_stages(user: CurrentUser = Depends(get_current_user)):
 @router.post("/validate-transition")
 def validate_transition(body: schemas.WorkflowTransitionRequest, current_stage_order: int,
                         actor_role: str, user: CurrentUser = Depends(get_current_user)):
+    # SECURITY FIX (Layer 2): actor_role is caller-supplied, so it must be
+    # one of the caller's OWN roles — previously any authenticated user
+    # could validate transitions as e.g. basr_director.
+    if actor_role not in user.roles:
+        raise HTTPException(403, f"You do not hold the role '{actor_role}'")
     ok, reason = wf.validate_transition(current_stage_order, body.target_stage_order, body.action,
                                         actor_role, authorized_override=body.authorized_override)
     if not ok:

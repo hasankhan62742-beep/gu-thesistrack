@@ -4,12 +4,17 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from .passwords import validate_password_strength
 
 # --- auth ------------------------------------------------------------------
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    # Second factor, when the account has MFA enabled (see app/mfa.py).
+    totp_code: str | None = None
+    recovery_code: str | None = None
 
 
 class TokenResponse(BaseModel):
@@ -17,15 +22,71 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     tenant_id: str
     roles: list[str]
+    # Opaque refresh token (single-use, rotated on use). Empty on the
+    # MFA-challenge path, which never issues tokens.
+    refresh_token: str = ""
+    # True when the user holds an MFA-required role but has not enrolled
+    # yet: login still succeeds, the UI should prompt enrolment.
+    mfa_setup_required: bool = False
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class LogoutRequest(BaseModel):
+    # Revokes this refresh token; omit to revoke ALL of the caller's tokens.
+    refresh_token: str | None = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong_new_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
+
+
+class MfaVerifyRequest(BaseModel):
+    """Complete a login that was challenged for MFA."""
+    mfa_token: str
+    totp_code: str | None = None
+    recovery_code: str | None = None
+
+
+class MfaVerifySetupRequest(BaseModel):
+    totp_code: str
+
+
+class MfaDisableRequest(BaseModel):
+    password: str
+    totp_code: str
+
+
+class MfaSetupResponse(BaseModel):
+    """Returned ONCE at setup: the secret + recovery codes are never
+    returned again — the user must save them now."""
+    otpauth_url: str
+    secret: str
+    recovery_codes: list[str]
 
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=72)
+    password: str = Field(min_length=12, max_length=72)
     full_name: str
     tenant_id: str
     roles: list[str] = ["student"]
     phone: str | None = None
+
+    @field_validator("password")
+    @classmethod
+    def _strong_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
 
 
 class UserOut(BaseModel):
@@ -35,13 +96,15 @@ class UserOut(BaseModel):
     tenant_id: str
     roles: list[str] = []
     is_active: bool = True
+    mfa_enabled: bool = False
+    mfa_setup_required: bool = False
 
 
 # --- cases / workflow -------------------------------------------------------
 class CaseCreate(BaseModel):
     student_id: str
-    title: str
-    research_area: str | None = None
+    title: str = Field(min_length=1, max_length=500)
+    research_area: str | None = Field(default=None, max_length=255)
     supervisor_id: str | None = None
 
 
@@ -87,14 +150,24 @@ class BasrDecisionCreate(BaseModel):
 # --- compliance / integrity -------------------------------------------------
 class ComplianceRunRequest(BaseModel):
     case_id: str
-    text: str
+    text: str = Field(max_length=200_000)
     doc_meta: dict | None = None
 
 
 class IntegrityRunRequest(BaseModel):
     case_id: str
-    body_text: str
-    reference_text: str
+    body_text: str = Field(max_length=200_000)
+    reference_text: str = Field(max_length=200_000)
+
+
+class SimilarityReportCreate(BaseModel):
+    """Record a similarity score from an institutional provider's report.
+    The score is recorded, never computed here, and never determines
+    plagiarism on its own."""
+    case_id: str
+    provider: str = Field(min_length=1, max_length=100)
+    similarity_percent: float = Field(ge=0, le=100)
+    report_date: date
 
 
 # --- examiners / viva -------------------------------------------------------
@@ -113,6 +186,95 @@ class VivaScheduleCreate(BaseModel):
     mode: str = "in_person"
 
 
+# --- documents ------------------------------------------------------------
+class DocumentOut(BaseModel):
+    id: str
+    case_id: str
+    category: str
+    file_name: str
+    mime_type: str
+    file_size_bytes: int
+    status: str
+    version: int
+    uploaded_by: str
+    uploaded_at: datetime
+
+
+class DocumentVersionOut(BaseModel):
+    id: str
+    document_id: str
+    version: int
+    file_size_bytes: int
+    receipt_hash: str | None = None
+    uploaded_by: str
+    uploaded_at: datetime
+    change_note: str | None = None
+
+
+# --- progress reports / supervision meetings / support tickets -----------
+class ProgressReportCreate(BaseModel):
+    case_id: str
+    period_label: str = Field(min_length=1, max_length=100)
+    content: str = Field(min_length=1, max_length=50_000)
+
+
+class ProgressReportUpdate(BaseModel):
+    supervisor_feedback: str | None = Field(default=None, max_length=50_000)
+    status: Literal["submitted", "reviewed", "revision_required", "approved"] | None = None
+
+
+class ProgressReportOut(BaseModel):
+    id: str
+    case_id: str
+    period_label: str
+    submitted_by: str
+    content: str
+    supervisor_feedback: str | None = None
+    status: str
+    submitted_at: datetime
+
+
+class SupervisionMeetingCreate(BaseModel):
+    case_id: str
+    meeting_date: datetime
+    mode: Literal["in_person", "online", "phone"] = "in_person"
+    notes: str | None = Field(default=None, max_length=20_000)
+    next_action: str | None = Field(default=None, max_length=20_000)
+
+
+class SupervisionMeetingUpdate(BaseModel):
+    notes: str | None = Field(default=None, max_length=20_000)
+    next_action: str | None = Field(default=None, max_length=20_000)
+    mode: Literal["in_person", "online", "phone"] | None = None
+
+
+class SupervisionMeetingOut(BaseModel):
+    id: str
+    case_id: str
+    supervisor_id: str
+    meeting_date: datetime
+    mode: str
+    notes: str | None = None
+    next_action: str | None = None
+
+
+class SupportTicketUpdate(BaseModel):
+    status: Literal["open", "in_progress", "resolved", "closed"] | None = None
+    assigned_to: str | None = None
+
+
+class SupportTicketOut(BaseModel):
+    id: str
+    ticket_ref: str
+    user_id: str
+    case_id: str | None = None
+    subject: str
+    description: str
+    status: str
+    priority: str
+    assigned_to: str | None = None
+
+
 # --- misc -------------------------------------------------------------------
 class NotificationOut(BaseModel):
     id: str
@@ -124,10 +286,29 @@ class NotificationOut(BaseModel):
 
 
 class SupportTicketCreate(BaseModel):
-    subject: str
-    description: str
+    subject: str = Field(min_length=1, max_length=255)
+    description: str = Field(min_length=1, max_length=20_000)
     case_id: str | None = None
-    priority: str = "normal"
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+
+
+class NotificationSendRequest(BaseModel):
+    """Staff-only: send an in-app notification to a user in the same tenant."""
+    user_id: str
+    event_type: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=10_000)
+
+
+class WhatsappSendRequest(BaseModel):
+    """Staff-only: WhatsApp via the adapter (consent + verified number
+    required; DEMO mode simulates, never claims delivery)."""
+    phone: str = Field(min_length=7, max_length=20)
+    event_type: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=10_000)
+    consent: bool = False
+    verified: bool = False
 
 
 class Paginated(BaseModel):
@@ -135,6 +316,97 @@ class Paginated(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# --- capabilities (borrow #4) -------------------------------------------
+class CapabilityAction(BaseModel):
+    action: str
+    allowed: bool
+    reason: str | None = None
+
+
+class BlockedAction(BaseModel):
+    action: str
+    reason: str | None = None
+
+
+class CaseCapabilitiesOut(BaseModel):
+    case_id: str
+    case_ref: str
+    current_status: str
+    allowedActions: list[str]
+    blockedActions: list[BlockedAction]
+    actions: list[CapabilityAction]
+
+
+class BasrDecisionCapabilitiesOut(BaseModel):
+    decision_id: str
+    case_id: str
+    decision_type: str
+    allowedActions: list[str]
+    blockedActions: list[BlockedAction]
+    actions: list[CapabilityAction]
+
+
+# --- transactional outbox (borrow #5) ------------------------------------
+class EmailSendRequest(BaseModel):
+    """Staff-only: enqueue an email via the transactional outbox.
+
+    The email is NOT sent by this endpoint — it is queued (deduped by
+    ``dedup_key`` when given) and delivered by the drain worker, with
+    retry + dead-lettering. ``dedup_key`` should identify the event,
+    e.g. ``basr_decision:<decision_id>:email``."""
+    email: str = Field(min_length=3, max_length=255)
+    event_type: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=10_000)
+    dedup_key: str | None = Field(default=None, max_length=255)
+
+
+class OutboxMessageOut(BaseModel):
+    id: str
+    dedup_key: str | None = None
+    channel: str
+    event_type: str
+    recipient: str
+    title: str
+    status: str
+    attempt_count: int
+    max_attempts: int
+    next_attempt_at: datetime | None = None
+    last_error: str | None = None
+    provider_message_id: str | None = None
+    sent_at: datetime | None = None
+    created_at: datetime
+
+
+# --- staged upload sessions (borrow #1) ----------------------------------
+class UploadSessionCreate(BaseModel):
+    case_id: str
+    category: str = Field(min_length=1, max_length=50)
+    file_name: str = Field(min_length=1, max_length=500)
+    declared_size_bytes: int = Field(gt=0)
+    declared_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    declared_mime_type: str = Field(min_length=1, max_length=100)
+
+
+class UploadSessionOut(BaseModel):
+    id: str
+    case_id: str
+    category: str
+    file_name: str
+    declared_size_bytes: int
+    declared_sha256: str
+    declared_mime_type: str
+    status: str
+    storage_key: str
+    received_size_bytes: int | None = None
+    received_sha256: str | None = None
+    received_mime_type: str | None = None
+    verification_errors: str | None = None
+    document_id: str | None = None
+    expires_at: datetime
+    created_at: datetime
 
 
 class ErrorResponse(BaseModel):

@@ -213,7 +213,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       <div className={`flex min-h-screen flex-1 flex-col transition-all ${collapsed ? "md:pl-[68px]" : "md:pl-64"}`}>
         <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-          DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured.
+          {isLiveBackend ? "LIVE — connected to the real API backend. Prototype — Proposed for Ghazi University. WhatsApp / Turnitin NOT configured (demo adapters)." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured."}
         </div>
         <header className="sticky top-0 z-20 border-b border-line bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -261,14 +261,18 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               {unread > 0 ? <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-danger text-[10px] font-bold text-white">{unread > 9 ? "9+" : unread}</span> : null}
             </Link>
 
-            <select aria-label="Switch tenant" value={store.tenantId} onChange={(e) => store.switchTenant(e.target.value)}
-              className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
-              {TENANTS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-            <select aria-label="Switch demo role" value={store.user.username} onChange={(e) => store.switchRole(e.target.value)}
-              className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
-              {DEMO_ACCOUNTS.map((a) => <option key={a.username} value={a.username}>{a.roleLabel} — {a.name}</option>)}
-            </select>
+            {!isLiveBackend ? (
+              <>
+                <select aria-label="Switch tenant" value={store.tenantId} onChange={(e) => store.switchTenant(e.target.value)}
+                  className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
+                  {TENANTS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+                <select aria-label="Switch demo role" value={store.user.username} onChange={(e) => store.switchRole(e.target.value)}
+                  className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
+                  {DEMO_ACCOUNTS.map((a) => <option key={a.username} value={a.username}>{a.roleLabel} — {a.name}</option>)}
+                </select>
+              </>
+            ) : null}
 
             <div className="relative" ref={profileRef}>
               <button onClick={() => setProfileOpen(!profileOpen)} className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
@@ -281,13 +285,19 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                   <div className="border-b border-line px-4 py-3">
                     <p className="text-sm font-semibold text-ink">{store.user.name}</p>
                     <p className="text-xs text-muted">{store.user.email}</p>
-                    <p className="mt-1 text-xs text-muted">{store.user.roleLabel} · {store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}</p>
-                    <p className="mt-1 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A5A1D]">DEMO AUTH — not real authentication</p>
+                    <p className="mt-1 text-xs text-muted">{store.user.roleLabel} · {store.live ? "Live tenant" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}</p>
+                    {isLiveBackend ? (
+                      <p className="mt-1 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">LIVE AUTH — real JWT session</p>
+                    ) : (
+                      <p className="mt-1 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A5A1D]">DEMO AUTH — not real authentication</p>
+                    )}
                   </div>
-                  <button onClick={() => { setProfileOpen(false); if (confirm("Reset all demo state to the original seed?")) store.resetDemo(); }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
-                    <RotateCcw className="h-4 w-4" /> Reset demo data
-                  </button>
+                  {!isLiveBackend ? (
+                    <button onClick={() => { setProfileOpen(false); if (confirm("Clear all demo data? This empties the workspace — you can load demo data again afterwards.")) store.resetDemo(); }}
+                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
+                      <RotateCcw className="h-4 w-4" /> Reset demo data
+                    </button>
+                  ) : null}
                   <button onClick={() => { store.logout(); router.replace("/login"); }}
                     className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-danger hover:bg-paper">
                     <LogOut className="h-4 w-4" /> Sign out

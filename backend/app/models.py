@@ -103,7 +103,35 @@ class User(Base, _TenantMixin):
     is_active = Column(Boolean, default=True)
     is_verified = Column(Boolean, default=False)
     last_login_at = Column(DateTime(timezone=True))
-    roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan")
+    # --- Layer 2/3 security (see db/migrations/0003_rls.sql) ---
+    failed_login_attempts = Column(Integer, default=0, server_default="0", nullable=False)
+    locked_until = Column(DateTime(timezone=True), nullable=True)
+    mfa_enabled = Column(Boolean, default=False, server_default="0", nullable=False)
+    # TOTP secret, Fernet-encrypted (see app/mfa.py) — never plaintext.
+    mfa_secret_enc = Column(Text, nullable=True)
+    # JSON list of SHA-256 hashes of one-time recovery codes.
+    mfa_recovery_hashes = Column(Text, nullable=True)
+    roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan",
+                         foreign_keys="UserRole.user_id")
+
+
+class RefreshToken(Base, _TenantMixin):
+    """Opaque refresh token (Layer 2): only its SHA-256 hash is stored.
+
+    Single-use + rotation: using a token marks it revoked and records
+    the replacement token id. Presenting an already-revoked token whose
+    family was rotated is treated as theft: the whole token family is
+    revoked and the event is audit-logged (see app/auth.py).
+    """
+    __tablename__ = "refresh_tokens"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    family_id = Column(String(36), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    replaced_by_id = Column(String(36), nullable=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class UserRole(Base):
@@ -113,7 +141,7 @@ class UserRole(Base):
     tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
     granted_by = Column(String(36), ForeignKey("users.id"))
     granted_at = Column(DateTime(timezone=True), default=_now, server_default=func.now(), nullable=False)
-    user = relationship("User", back_populates="roles")
+    user = relationship("User", back_populates="roles", foreign_keys=[user_id])
 
 
 class UserProfile(Base, _TenantMixin):
@@ -637,3 +665,88 @@ class IntegrationSetting(Base, _TenantMixin):
     last_tested_at = Column(DateTime(timezone=True))
     last_test_status = Column(String(30))
     __table_args__ = (UniqueConstraint("tenant_id", "provider", name="uq_integration_tenant_provider"),)
+
+
+# ---------------------------------------------------------------------------
+# Borrow #5 — Transactional outbox (pattern: PGSMS OutboxMessage /
+# OutboxDeliveryAttempt, MIT, "Team DevOps"; adapted, not copied).
+# PGSMS's own audit warns its email is at-least-once because it has no
+# dedup key — we ADD one: (tenant_id, dedup_key) is unique, so the same
+# event can never enqueue twice.
+#
+# Lifecycle: pending -> claimed -> sent | failed -> pending (retry, with
+# exponential backoff via next_attempt_at) -> dead_lettered after
+# max_attempts. Claiming is atomic: one UPDATE ... WHERE status='pending'
+# stamps a lease owner + lease expiry, so two workers can never claim
+# the same message (see services/outbox.py).
+# ---------------------------------------------------------------------------
+class OutboxMessage(Base, _TenantMixin):
+    __tablename__ = "outbox_messages"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    # Unique per-tenant event key, e.g. "basr_decision:<decision_id>:email".
+    # NULL dedup_key means "no dedup" (rare, ad-hoc sends); the unique
+    # constraint only binds non-NULL keys.
+    dedup_key = Column(String(255), nullable=True, index=True)
+    channel = Column(String(30), nullable=False, default="email")  # email | in_app
+    event_type = Column(String(100), nullable=False)
+    recipient = Column(String(255), nullable=False)  # email address or user id
+    title = Column(String(255), nullable=False)
+    body = Column(Text, nullable=False)
+    status = Column(String(30), default="pending", nullable=False, index=True)
+    # pending | claimed | sent | failed | dead_lettered
+    attempt_count = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=5, nullable=False)
+    next_attempt_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    lease_owner = Column(String(100), nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text)
+    provider_message_id = Column(String(255))
+    sent_at = Column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("tenant_id", "dedup_key",
+                                       name="uq_outbox_tenant_dedup"),)
+
+
+class OutboxDeliveryAttempt(Base):
+    __tablename__ = "outbox_delivery_attempts"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
+    message_id = Column(String(36), ForeignKey("outbox_messages.id"), nullable=False, index=True)
+    attempted_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    outcome = Column(String(20), nullable=False)  # sent | failed
+    provider_message_id = Column(String(255))
+    error = Column(Text)
+    duration_ms = Column(Integer)
+
+
+# ---------------------------------------------------------------------------
+# Borrow #1 — Staged upload sessions (pattern: PGSMS UploadSession /
+# StagedUploadFile, MIT, "Team DevOps"; adapted, not copied).
+# Fixes PGSMS's own RISK-015 class of bug: document metadata is NEVER
+# created before storage verification. The session row records only the
+# *declared* file facts; the ThesisDocument + DocumentVersion rows are
+# created by the verify step, after the server has re-read the real bytes
+# from storage and checked size / SHA-256 / magic type / ZIP safety.
+# ---------------------------------------------------------------------------
+class UploadSession(Base, _TenantMixin):
+    __tablename__ = "upload_sessions"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
+    category = Column(String(50), nullable=False)
+    file_name = Column(String(500), nullable=False)
+    # Declared by the client at session creation.
+    declared_size_bytes = Column(Integer, nullable=False)
+    declared_sha256 = Column(String(64), nullable=False)
+    declared_mime_type = Column(String(100), nullable=False)
+    # created | uploaded | verified | failed | expired | aborted
+    status = Column(String(30), default="created", nullable=False, index=True)
+    storage_key = Column(String(500), nullable=False)
+    storage_bucket = Column(String(100), default="private-theses")
+    # Measured by the server from the bytes it received / re-read.
+    received_size_bytes = Column(Integer)
+    received_sha256 = Column(String(64))
+    received_mime_type = Column(String(100))
+    verification_errors = Column(Text)  # JSON list of failure reasons
+    document_id = Column(String(36), ForeignKey("thesis_documents.id"))
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_by = Column(String(36), ForeignKey("users.id"), nullable=False)
+    verified_at = Column(DateTime(timezone=True))

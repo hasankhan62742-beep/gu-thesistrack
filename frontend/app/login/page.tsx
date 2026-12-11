@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useStore } from "@/lib/store";
 import { DEMO_ACCOUNTS } from "@/lib/seed";
+import { isLiveBackend } from "@/lib/api-client";
 import { Card, Btn, Field, inputCls } from "@/components/ui";
 import { LogIn, ShieldAlert, Eye, EyeOff, Loader2 } from "lucide-react";
 
@@ -20,10 +21,35 @@ export default function LoginPage() {
   const [forgot, setForgot] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotMsg, setForgotMsg] = useState("");
+  // Live-mode MFA step: set when the backend challenges the login for a
+  // second factor (admin / BASR / ORIC roles with TOTP enrolled).
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [totp, setTotp] = useState("");
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    if (isLiveBackend) {
+      // REAL login: email + password against POST /api/v1/auth/login (JWT).
+      // demo123 is NOT a login path in live mode.
+      if (!username.trim().includes("@")) { setError("Enter your university email address."); return; }
+      if (!password) { setError("Enter your password."); return; }
+      setLoading(true);
+      const r = await store.loginLive(username, password);
+      if (r.ok) {
+        await store.syncLiveData();
+        router.push("/dashboard");
+      } else if (r.mfaRequired && r.mfaToken) {
+        // Password accepted; the account requires a TOTP code.
+        setMfaToken(r.mfaToken);
+        setTotp("");
+        setLoading(false);
+      } else {
+        setLoading(false);
+        setError(r.error ?? "Login failed.");
+      }
+      return;
+    }
     if (!username.trim()) { setError("Enter a demo account username (for example basr, stu1 or sup1)."); return; }
     if (!password) { setError("Enter the demo password (demo123)."); return; }
     setLoading(true);
@@ -35,9 +61,26 @@ export default function LoginPage() {
     }, 450);
   };
 
+  const mfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaToken) return;
+    if (!/^\d{6}$/.test(totp.trim())) { setError("Enter the 6-digit code from your authenticator app."); return; }
+    setError("");
+    setLoading(true);
+    const r = await store.verifyMfaLive(mfaToken, totp.trim(), username);
+    if (r.ok) {
+      await store.syncLiveData();
+      router.push("/dashboard");
+    } else {
+      setLoading(false);
+      setError(r.error ?? "Two-factor verification failed.");
+    }
+  };
+
   const forgotSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!forgotEmail.includes("@")) { setForgotMsg("Enter a valid email address."); return; }
+    if (isLiveBackend) { setForgotMsg("Password reset is not available in this build yet — contact your university admin to reset your password. No reset link was sent."); return; }
     setForgotMsg("Demo only: password reset is not available in this build — email is NOT configured and no reset link was sent. All demo accounts use the password demo123.");
   };
 
@@ -48,7 +91,7 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-screen flex-col bg-navy-900">
       <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-        DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University.
+        {isLiveBackend ? "LIVE — real accounts, real JWT login. Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University."}
       </div>
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-6 px-4 py-10">
         <div className="flex flex-col items-center text-center">
@@ -59,18 +102,43 @@ export default function LoginPage() {
         </div>
 
         <Card className="w-full max-w-md p-6">
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#E3C98F] bg-[#FBF5E8] px-3 py-2.5 text-sm text-[#7A5A1D]">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span><strong>DEMO AUTH — not real authentication.</strong> Pick any demo account below; the password for every demo account is <code className="font-mono font-bold">demo123</code>.</span>
-          </div>
+          {isLiveBackend ? (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span><strong>Live login.</strong> Sign in with your university email and password. Your role and tenant come from your real account — there is no demo password in live mode. Admin, BASR and ORIC accounts use two-factor authentication (authenticator app) once enrolled.</span>
+            </div>
+          ) : (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#E3C98F] bg-[#FBF5E8] px-3 py-2.5 text-sm text-[#7A5A1D]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span><strong>DEMO AUTH — not real authentication.</strong> Pick any demo account below; the password for every demo account is <code className="font-mono font-bold">demo123</code>.</span>
+            </div>
+          )}
           {!forgot ? (
+            mfaToken ? (
+            <form onSubmit={mfaSubmit} className="space-y-4">
+              <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                Password accepted. Enter the 6-digit code from your authenticator app to finish signing in as <strong>{username}</strong>.
+              </p>
+              <Field label="Authenticator code">
+                <input className={`${inputCls} font-mono tracking-[0.3em]`} value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" inputMode="numeric" autoComplete="one-time-code" disabled={loading} autoFocus />
+              </Field>
+              {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+              <Btn type="submit" className="w-full justify-center" disabled={loading}>
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+                {loading ? "Verifying…" : "Verify and sign in"}
+              </Btn>
+              <p className="text-center text-sm">
+                <button type="button" onClick={() => { setMfaToken(null); setTotp(""); setError(""); }} className="font-medium text-emerald-700 hover:underline">Back to password sign in</button>
+              </p>
+            </form>
+            ) : (
             <form onSubmit={submit} className="space-y-4">
-              <Field label="Demo account (username)">
-                <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. basr, stu1, sup1" autoComplete="username" disabled={loading} />
+              <Field label={isLiveBackend ? "Email" : "Demo account (username)"}>
+                <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={isLiveBackend ? "you@gudgk.edu.pk" : "e.g. basr, stu1, sup1"} autoComplete="username" disabled={loading} />
               </Field>
               <Field label="Password">
                 <div className="relative">
-                  <input className={`${inputCls} pr-11`} type={showPw ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="demo123" autoComplete="current-password" disabled={loading} />
+                  <input className={`${inputCls} pr-11`} type={showPw ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isLiveBackend ? "Your account password" : "demo123"} autoComplete="current-password" disabled={loading} />
                   <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink" aria-label={showPw ? "Hide password" : "Show password"}>
                     {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -79,29 +147,31 @@ export default function LoginPage() {
               {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
               <Btn type="submit" className="w-full justify-center" disabled={loading}>
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-                {loading ? "Signing in…" : "Sign in (demo)"}
+                {loading ? "Signing in…" : isLiveBackend ? "Sign in" : "Sign in (demo)"}
               </Btn>
               <p className="text-center text-sm">
                 <button type="button" onClick={() => setForgot(true)} className="font-medium text-emerald-700 hover:underline">Forgot password?</button>
               </p>
             </form>
+            )
           ) : (
             <form onSubmit={forgotSubmit} className="space-y-4">
-              <p className="text-sm text-muted">Password reset is not available in this demo — email is NOT configured. Enter your email to see the demo notice.</p>
+              <p className="text-sm text-muted">{isLiveBackend ? "Password reset is not available in this build — contact your university admin to reset your password." : "Password reset is not available in this demo — email is NOT configured. Enter your email to see the demo notice."}</p>
               <Field label="Email">
                 <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" />
               </Field>
               {forgotMsg ? <p role="alert" className="rounded-lg bg-[#FBF5E8] px-3 py-2 text-sm text-[#7A5A1D]">{forgotMsg}</p> : null}
-              <Btn type="submit" className="w-full justify-center">Request reset (demo)</Btn>
+              <Btn type="submit" className="w-full justify-center">{isLiveBackend ? "Request reset" : "Request reset (demo)"}</Btn>
               <p className="text-center text-sm"><button type="button" onClick={() => { setForgot(false); setForgotMsg(""); }} className="font-medium text-emerald-700 hover:underline">Back to sign in</button></p>
             </form>
           )}
           <p className="mt-3 text-center text-xs text-muted">
-            <Link href="/" className="text-emerald-700 hover:underline">Back to landing</Link> · No real accounts exist in this demo.
+            <Link href="/" className="text-emerald-700 hover:underline">Back to landing</Link> · {isLiveBackend ? "Real accounts only — ask your admin for an account." : "No real accounts exist in this demo."}
           </p>
         </Card>
 
-        <div className="w-full max-w-5xl space-y-4">
+        {!isLiveBackend ? (
+          <div className="w-full max-w-5xl space-y-4">
           <div>
             <p className="mb-2 text-sm font-semibold text-white">12 demo roles — tap to fill the username</p>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -134,7 +204,8 @@ export default function LoginPage() {
               ))}
             </div>
           </div>
-        </div>
+          </div>
+        ) : null}
       </div>
       <footer className="px-4 py-4 text-center text-xs text-slate-400">
         GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · All data fictional.

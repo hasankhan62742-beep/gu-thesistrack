@@ -17,23 +17,28 @@ export default function ProgressPage() {
   const [meetingDate, setMeetingDate] = useState("");
   const [meetingNotes, setMeetingNotes] = useState("");
   const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
 
   const reports = store.progressReports.filter((r) => cases.some((c) => c.id === r.caseId));
   const meetings = store.meetings.filter((m) => cases.some((c) => c.id === m.caseId));
 
-  const saveReport = (e: React.FormEvent) => {
+  const saveReport = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMsg(""); setError("");
     const c = cases.find((x) => x.id === caseId);
     if (!c) return;
-    store.addProgress({ caseId: c.id, caseRef: c.caseRef, period, literature: vals.literature, methodology: vals.methodology, data: vals.data, analysis: vals.analysis, writing: vals.writing, supervisorFeedback: feedback || undefined, meetingDate: meetingDate || undefined, createdBy: store.user?.name ?? "Demo user" });
+    const r = await store.addProgress({ caseId: c.id, caseRef: c.caseRef, period, literature: vals.literature, methodology: vals.methodology, data: vals.data, analysis: vals.analysis, writing: vals.writing, supervisorFeedback: feedback || undefined, meetingDate: meetingDate || undefined, createdBy: store.user?.name ?? "Demo user" });
+    if (!r.ok) { setError(r.error ?? "Could not save the progress report."); return; }
     setMsg(`Progress report saved for ${c.caseRef} (${period}).`);
   };
 
-  const saveMeeting = (e: React.FormEvent) => {
+  const saveMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMsg(""); setError("");
     const c = cases.find((x) => x.id === caseId);
-    if (!c || !meetingDate || !meetingNotes.trim()) { setMsg("Choose a date and write meeting notes."); return; }
-    store.addMeeting({ caseId: c.id, caseRef: c.caseRef, date: meetingDate, notes: meetingNotes.trim(), recordedBy: store.user?.name ?? "Demo user" });
+    if (!c || !meetingDate || !meetingNotes.trim()) { setError("Choose a date and write meeting notes."); return; }
+    const r = await store.addMeeting({ caseId: c.id, caseRef: c.caseRef, date: meetingDate, notes: meetingNotes.trim(), recordedBy: store.user?.name ?? "Demo user" });
+    if (!r.ok) { setError(r.error ?? "Could not record the meeting."); return; }
     setMsg(`Meeting record saved for ${c.caseRef} on ${meetingDate}.`);
     setMeetingNotes("");
   };
@@ -43,6 +48,7 @@ export default function ProgressPage() {
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Progress Reports</h1>
       <p className="mt-1 text-sm text-muted">Milestone percentages, supervisor feedback and meeting records — all computed from your entries, never fabricated.</p>
       {msg ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}</p> : null}
+      {error ? <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>
@@ -92,6 +98,7 @@ export default function ProgressPage() {
                     ))}
                   </div>
                   {r.supervisorFeedback ? <p className="mt-2 text-xs text-slate-600">Feedback: {r.supervisorFeedback}</p> : null}
+                  {r.content ? <p className="mt-2 text-xs text-slate-600">{r.content}</p> : null}
                   {r.meetingDate ? <p className="mt-1 flex items-center gap-1 text-xs text-muted"><CalendarDays className="h-3.5 w-3.5" /> Meeting: {r.meetingDate}</p> : null}
                 </li>
               ))}

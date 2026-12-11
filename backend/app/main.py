@@ -5,8 +5,6 @@ Docs: /docs (Swagger) and /redoc — see docs/openapi.yaml for the summary.
 """
 from __future__ import annotations
 
-import os
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -14,9 +12,16 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 
 from .database import engine
+from .security import (
+    JsonBodySizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    generic_exception_handler,
+    resolve_cors_origins,
+)
 from .routers import (
-    admin, analytics, audit, auth, basr, cases, compliance, examiners,
-    integrity, notifications, viva, workflows,
+    admin, analytics, audit, auth, basr, cases, compliance, documents,
+    examiners, integrity, meetings, notifications, progress, tickets,
+    viva, workflows,
 )
 from .routers.auth import limiter as auth_limiter
 
@@ -32,16 +37,16 @@ app = FastAPI(
 # limit breach into a 429 instead of an unhandled 500.
 app.state.limiter = auth_limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# Layer 1 perimeter: never leak stack traces / internals on unhandled errors.
+app.add_exception_handler(Exception, generic_exception_handler)
+app.add_middleware(JsonBodySizeLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS origins come from the environment (comma-separated). Production must
 # list the deployed frontend; localhost is the local-dev default only.
-_CORS_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get(
-        "CORS_ALLOWED_ORIGINS", "http://localhost:3000"
-    ).split(",")
-    if origin.strip()
-]
+# resolve_cors_origins() drops wildcards/localhost in production and falls
+# back to the single Vercel origin when the list would otherwise be empty.
+_CORS_ORIGINS = resolve_cors_origins()
 
 app.add_middleware(
     CORSMiddleware,

@@ -7,11 +7,58 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 export const isLiveBackend = API_BASE.length > 0;
 
-export interface TokenResponse { access_token: string; token_type: "bearer"; tenant_id: string; roles: string[]; }
+export interface TokenResponse { access_token: string; token_type: "bearer"; tenant_id: string; roles: string[]; refresh_token?: string; mfa_setup_required?: boolean; }
+
+/** Thrown by api.login when the server challenges for a second factor.
+ *  Carries the short-lived mfa_token for POST /auth/mfa/verify. No
+ *  access/refresh token is issued on this path. */
+export class MfaRequiredError extends Error {
+  readonly mfaToken: string;
+  constructor(mfaToken: string) {
+    super("Two-factor authentication required.");
+    this.name = "MfaRequiredError";
+    this.mfaToken = mfaToken;
+  }
+}
+
+/** API error that keeps the server's structured detail (FastAPI renders
+ *  {"detail": ...} where detail may be a string or an object). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: unknown;
+  constructor(status: number, detail: unknown) {
+    super(typeof detail === "string" ? detail : `API error ${status}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
 export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_status: string; progress_percent: number; is_demo: boolean; }
 export interface StageOut { order: number; name: string; sla_days: number; owner_role: string; escalation_role: string; required_documents: string[]; }
 export interface ComplianceResult { rule_id: string; rule_description: string; result: "pass" | "warning" | "fail" | "not_applicable" | "not_configured"; evidence: string; explanation: string; recommendation: string; rule_version: number; }
 export interface ComplianceReport { results: ComplianceResult[]; score_percent: number; passed: number; failed: number; warnings: number; not_configured: number; score_note: string; }
+
+export interface UserMe { id: string; email: string; full_name: string; tenant_id: string; roles: string[]; }
+export interface ProgressReportOut { id: string; case_id: string; period_label: string; submitted_by: string; content: string; supervisor_feedback: string | null; status: string; submitted_at: string; }
+export interface MeetingOut { id: string; case_id: string; supervisor_id: string; meeting_date: string; mode: string; notes: string | null; next_action: string | null; }
+export interface TicketOut { id: string; ticket_ref: string; user_id: string; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
+export interface NotificationRow { id: string; user_id: string; case_id: string | null; event_type: string; channel: string; title: string; body: string; status: string; read_at: string | null; created_at: string | null; }
+export interface DocumentOut { id: string; case_id: string; category: string; file_name: string; mime_type: string; file_size_bytes: number; status: string; version: number; uploaded_by: string; uploaded_at: string; }
+export interface UploadSessionOut { id: string; case_id: string; category: string; file_name: string; declared_size_bytes: number; declared_sha256: string; declared_mime_type: string; status: string; storage_key: string; received_size_bytes: number | null; received_sha256: string | null; received_mime_type: string | null; verification_errors: string | null; document_id: string | null; expires_at: string; created_at: string; }
+export interface CapabilityAction { action: string; allowed: boolean; reason: string | null; }
+export interface CaseCapabilities { case_id: string; case_ref: string; current_status: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
+export interface BasrDecisionCapabilities { decision_id: string; case_id: string; decision_type: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
+export interface BasrQueueItem { case_ref: string; title: string; status: string; }
+
+/** Read claims from a JWT without verifying it (verification is the
+ *  backend's job on every request). Used only to pick the role label and
+ *  the student id for client-side scoping. */
+export function decodeJwtPayload(token: string): Record<string, unknown> {
+  try {
+    const part = token.split(".")[1];
+    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+  } catch { return {}; }
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!isLiveBackend) throw new Error("Live backend not configured — set NEXT_PUBLIC_API_URL to connect to the FastAPI backend. Demo mode uses local data.");
@@ -22,21 +69,132 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(body.detail ?? `API error ${res.status}`);
+    throw new ApiError(res.status, body.detail ?? res.statusText);
   }
   return res.json() as Promise<T>;
 }
 
+function storeTokens(token: TokenResponse): void {
+  window.sessionStorage.setItem("tt_token", token.access_token);
+  if (token.refresh_token) window.sessionStorage.setItem("tt_refresh_token", token.refresh_token);
+}
+
+function clearTokens(): void {
+  window.sessionStorage.removeItem("tt_token");
+  window.sessionStorage.removeItem("tt_refresh_token");
+}
+
 export const api = {
-  async login(email: string, password: string): Promise<TokenResponse> {
-    const token = await request<TokenResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-    window.sessionStorage.setItem("tt_token", token.access_token);
+  /** Login. Throws MfaRequiredError when the account has TOTP MFA
+   *  enabled and no second factor was supplied — the caller must then
+   *  prompt for the 6-digit code and call verifyMfa. */
+  async login(email: string, password: string, totpCode?: string): Promise<TokenResponse> {
+    try {
+      const token = await request<TokenResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password, totp_code: totpCode ?? null }) });
+      storeTokens(token);
+      return token;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && typeof e.detail === "object" && e.detail !== null
+        && (e.detail as Record<string, unknown>).code === "mfa_required") {
+        throw new MfaRequiredError(String((e.detail as Record<string, unknown>).mfa_token ?? ""));
+      }
+      throw e;
+    }
+  },
+  /** Complete an MFA-challenged login with the 6-digit authenticator code. */
+  async verifyMfa(mfaToken: string, totpCode: string): Promise<TokenResponse> {
+    const token = await request<TokenResponse>("/auth/mfa/verify", { method: "POST", body: JSON.stringify({ mfa_token: mfaToken, totp_code: totpCode }) });
+    storeTokens(token);
     return token;
   },
-  logout(): void { window.sessionStorage.removeItem("tt_token"); },
+  /** Rotate the refresh token (access tokens live 15 minutes). */
+  async refreshTokens(): Promise<TokenResponse> {
+    const refreshToken = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_refresh_token") : null;
+    if (!refreshToken) throw new Error("No refresh token stored — sign in again.");
+    const token = await request<TokenResponse>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
+    storeTokens(token);
+    return token;
+  },
+  /** Server-side logout: revokes the refresh token, then clears storage. */
+  async logout(): Promise<void> {
+    const refreshToken = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_refresh_token") : null;
+    try {
+      if (refreshToken) await request("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
+    } catch { /* already logged out server-side; still clear local tokens */ }
+    clearTokens();
+  },
+  me(): Promise<UserMe> { return request<UserMe>("/auth/me"); },
   listCases(page = 1, pageSize = 20): Promise<CaseOut[]> { return request<CaseOut[]>(`/research-cases?page=${page}&page_size=${pageSize}`); },
   getCase(id: string): Promise<CaseOut> { return request<CaseOut>(`/research-cases/${id}`); },
   listStages(): Promise<StageOut[]> { return request<StageOut[]>("/workflows/default/stages"); },
+  listBasrQueue(): Promise<BasrQueueItem[]> { return request<BasrQueueItem[]>("/basr/queue"); },
+  listNotifications(): Promise<NotificationRow[]> { return request<NotificationRow[]>("/notifications"); },
+  listProgressReports(caseId?: string): Promise<ProgressReportOut[]> {
+    return request<ProgressReportOut[]>(caseId ? `/progress-reports?case_id=${caseId}` : "/progress-reports");
+  },
+  createProgressReport(caseId: string, periodLabel: string, content: string): Promise<ProgressReportOut> {
+    return request<ProgressReportOut>("/progress-reports", { method: "POST", body: JSON.stringify({ case_id: caseId, period_label: periodLabel, content }) });
+  },
+  listMeetings(caseId?: string): Promise<MeetingOut[]> {
+    return request<MeetingOut[]>(caseId ? `/supervision-meetings?case_id=${caseId}` : "/supervision-meetings");
+  },
+  createMeeting(caseId: string, meetingDate: string, notes?: string, nextAction?: string): Promise<MeetingOut> {
+    return request<MeetingOut>("/supervision-meetings", { method: "POST", body: JSON.stringify({ case_id: caseId, meeting_date: meetingDate, mode: "in_person", notes: notes ?? null, next_action: nextAction ?? null }) });
+  },
+  listTickets(): Promise<TicketOut[]> { return request<TicketOut[]>("/support-tickets"); },
+  createTicket(subject: string, description: string, caseId?: string): Promise<TicketOut> {
+    return request<TicketOut>("/support-tickets", { method: "POST", body: JSON.stringify({ subject, description, case_id: caseId ?? null, priority: "normal" }) });
+  },
+  listDocuments(caseId?: string): Promise<DocumentOut[]> {
+    return request<DocumentOut[]>(caseId ? `/documents?case_id=${caseId}` : "/documents");
+  },
+  async uploadDocument(caseId: string, category: string, file: File, changeNote?: string): Promise<DocumentOut> {
+    // Staged upload (borrow #1): create a session with the declared
+    // size / SHA-256 / MIME, upload the bytes, then ask the server to
+    // verify the bytes actually in storage before it creates the
+    // document record. No metadata exists before verification passes.
+    if (!isLiveBackend) throw new Error("Live backend not configured.");
+    const token = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_token") : null;
+    const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    const buf = await file.arrayBuffer();
+    const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+    const sha256 = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const session = await request<UploadSessionOut>("/documents/upload-sessions", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, category, file_name: file.name, declared_size_bytes: file.size, declared_sha256: sha256, declared_mime_type: file.type }),
+    });
+    const form = new FormData();
+    form.append("file", file);
+    const up = await fetch(`${API_BASE}/documents/upload-sessions/${session.id}/upload`, {
+      method: "POST", headers: auth, body: form,
+    });
+    if (!up.ok) {
+      const body = await up.json().catch(() => ({ detail: up.statusText }));
+      throw new Error(typeof body.detail === "string" ? body.detail : `Upload failed (${up.status})`);
+    }
+    const verifyUrl = `${API_BASE}/documents/upload-sessions/${session.id}/verify${changeNote ? `?change_note=${encodeURIComponent(changeNote)}` : ""}`;
+    const res = await fetch(verifyUrl, {
+      method: "POST", headers: auth,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ detail: res.statusText }));
+      const detail = body.detail;
+      if (detail && typeof detail === "object" && Array.isArray(detail.errors)) {
+        throw new Error(`${detail.message ?? "Verification failed"}: ${detail.errors.join("; ")}`);
+      }
+      throw new Error(typeof detail === "string" ? detail : `Verification failed (${res.status})`);
+    }
+    return res.json() as Promise<DocumentOut>;
+  },
+  getCaseCapabilities(caseId: string): Promise<CaseCapabilities> {
+    return request<CaseCapabilities>(`/research-cases/${caseId}/capabilities`);
+  },
+  getBasrDecisionCapabilities(decisionId: string): Promise<BasrDecisionCapabilities> {
+    return request<BasrDecisionCapabilities>(`/basr/decisions/${decisionId}/capabilities`);
+  },
+  async downloadDocument(id: string): Promise<{ download_url: string; expires_in_seconds: number; file_name: string }> {
+    return request<{ download_url: string; expires_in_seconds: number; file_name: string }>(`/documents/${id}/download`);
+  },
   runCompliance(caseId: string, text: string, docMeta?: Record<string, unknown>): Promise<ComplianceReport> {
     return request<ComplianceReport>("/compliance/run", { method: "POST", body: JSON.stringify({ case_id: caseId, text, doc_meta: docMeta ?? null }) });
   },
@@ -55,7 +213,17 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "auth", method: "POST", path: "/api/v1/auth/login", description: "Login with email + password, returns a JWT bearer token." },
   { group: "auth", method: "GET", path: "/api/v1/auth/me", description: "Current user profile and roles." },
   { group: "research-cases", method: "GET", path: "/api/v1/research-cases", description: "List research cases (paginated, role- and tenant-scoped)." },
-  { group: "research-cases", method: "GET", path: "/api/v1/research-cases/{case_id}", description: "One case by id." },
+  { group: "research-cases", method: "GET", path: "/api/v1/research-cases/{case_id}/capabilities", description: "Per-record capabilities: allowedActions + blockedActions with reasons for this case and caller." },
+  { group: "basr", method: "GET", path: "/api/v1/basr/decisions/{decision_id}", description: "One BASR decision, with its capability response embedded." },
+  { group: "basr", method: "GET", path: "/api/v1/basr/decisions/{decision_id}/capabilities", description: "Per-record capabilities for one BASR decision." },
+  { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions", description: "Staged upload step 1: create an upload session with declared size / SHA-256 / MIME (no document record yet)." },
+  { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions/{id}/upload", description: "Staged upload step 2: upload the bytes into the session's storage key." },
+  { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions/{id}/verify", description: "Staged upload step 3: server re-reads the stored bytes and verifies size / checksum / type / ZIP safety before creating the document record." },
+  { group: "notifications", method: "POST", path: "/api/v1/notifications/send-email", description: "Enqueue an email in the transactional outbox (deduped); delivery happens in the drain worker, never here." },
+  { group: "admin", method: "GET", path: "/api/v1/admin/outbox", description: "List transactional outbox messages (admin only)." },
+  { group: "admin", method: "POST", path: "/api/v1/admin/outbox/drain", description: "Drain the outbox: deliver due messages via Resend (admin only; refuses while email is not live)." },
+  { group: "admin", method: "POST", path: "/api/v1/admin/outbox/{id}/retry", description: "Re-queue a failed or dead-lettered outbox message (admin only)." },
+  { group: "admin", method: "POST", path: "/api/v1/admin/upload-sessions/cleanup", description: "Expire stale staged-upload sessions (admin only)." },
   { group: "research-cases", method: "POST", path: "/api/v1/research-cases", description: "Create a research case." },
   { group: "workflows", method: "GET", path: "/api/v1/workflows/default/stages", description: "The 28 default workflow stages." },
   { group: "workflows", method: "POST", path: "/api/v1/workflows/validate-transition", description: "Validate a stage transition (current stage, target stage, role)." },
@@ -71,7 +239,17 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "examiners", method: "GET", path: "/api/v1/examiners/nominations", description: "List examiner nominations." },
   { group: "viva", method: "POST", path: "/api/v1/viva/schedules", description: "Schedule a viva voce." },
   { group: "viva", method: "GET", path: "/api/v1/viva/schedules", description: "List viva schedules." },
+  { group: "notifications", method: "GET", path: "/api/v1/notifications", description: "List stored in-app notifications (tenant-scoped; students see their own)." },
   { group: "notifications", method: "GET", path: "/api/v1/notifications/events", description: "List notification events." },
+  { group: "documents", method: "POST", path: "/api/v1/documents/upload", description: "Upload a PDF/DOCX (max 25 MB, content-verified) to private Supabase Storage; returns version info." },
+  { group: "documents", method: "GET", path: "/api/v1/documents", description: "List documents (tenant-scoped; students see their own cases')." },
+  { group: "documents", method: "GET", path: "/api/v1/documents/{id}/download", description: "Short-lived signed download URL for a document." },
+  { group: "progress", method: "GET", path: "/api/v1/progress-reports", description: "List progress reports (tenant- and role-scoped)." },
+  { group: "progress", method: "POST", path: "/api/v1/progress-reports", description: "Submit a progress report for a case." },
+  { group: "meetings", method: "GET", path: "/api/v1/supervision-meetings", description: "List supervision meetings (tenant- and role-scoped)." },
+  { group: "meetings", method: "POST", path: "/api/v1/supervision-meetings", description: "Record a supervision meeting." },
+  { group: "tickets", method: "GET", path: "/api/v1/support-tickets", description: "List support tickets (tenant-scoped; students see their own)." },
+  { group: "tickets", method: "POST", path: "/api/v1/support-tickets", description: "Open a support ticket." },
   { group: "notifications", method: "POST", path: "/api/v1/notifications/send-in-app", description: "Send an in-app notification." },
   { group: "notifications", method: "POST", path: "/api/v1/notifications/send-whatsapp", description: "Send a WhatsApp notification — DEMO stub in the backend; WhatsApp is NOT configured." },
   { group: "notifications", method: "POST", path: "/api/v1/notifications/whatsapp/webhook-verify", description: "Verify the WhatsApp webhook (Meta verification)." },

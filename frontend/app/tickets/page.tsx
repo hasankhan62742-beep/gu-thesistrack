@@ -12,14 +12,17 @@ export default function TicketsPage() {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
 
   const list = store.tickets.filter((t) => filter === "all" || t.status === filter);
 
-  const create = (e: React.FormEvent) => {
+  const create = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!subject.trim() || !text.trim()) { setMsg("Enter a subject and a message."); return; }
-    store.addTicket(subject.trim(), category, text.trim());
+    setMsg(""); setError("");
+    if (!subject.trim() || !text.trim()) { setError("Enter a subject and a message."); return; }
+    const r = await store.addTicket(subject.trim(), category, text.trim());
+    if (!r.ok) { setError(r.error ?? "Could not create the ticket."); return; }
     setMsg(`Ticket “${subject.trim()}” created and listed below.`);
     setSubject(""); setText("");
   };
@@ -27,8 +30,9 @@ export default function TicketsPage() {
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Support Tickets</h1>
-      <p className="mt-1 text-sm text-muted">Raise an issue and follow the conversation. Tickets are stored locally in this demo.</p>
+      <p className="mt-1 text-sm text-muted">{store.live ? "Raise an issue and follow the conversation. Tickets are stored on the live API." : "Raise an issue and follow the conversation. Tickets are stored locally in this demo."}</p>
       {msg ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}</p> : null}
+      {error ? <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>
