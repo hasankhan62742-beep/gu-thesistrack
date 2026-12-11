@@ -1,9 +1,10 @@
 "use client";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import JourneyTimeline from "@/components/JourneyTimeline";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
+import { api as apiClient, isLiveBackend, type CaseCapabilities } from "@/lib/api-client";
 import { DEPARTMENTS, PROGRAMS, STUDENTS } from "@/lib/seed";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
@@ -18,6 +19,20 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   const [comment, setComment] = useState("");
   const [moveError, setMoveError] = useState("");
   const [moveMsg, setMoveMsg] = useState("");
+  // Per-record capabilities (borrow #4): in live mode the API tells this
+  // page exactly what the signed-in user may do on this case, with a
+  // reason for everything blocked — so no dead or unavailable control
+  // is ever rendered as if it worked.
+  const [caps, setCaps] = useState<CaseCapabilities | null>(null);
+  const [capsError, setCapsError] = useState("");
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    let cancelled = false;
+    apiClient.getCaseCapabilities(id)
+      .then((c) => { if (!cancelled) setCaps(c); })
+      .catch((e) => { if (!cancelled) setCapsError(e instanceof Error ? e.message : "Could not load capabilities."); });
+    return () => { cancelled = true; };
+  }, [id]);
   const c = store.cases.find((x) => x.id === id);
   const visible = visibleCases(store).some((x) => x.id === id);
 
@@ -112,6 +127,34 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               {moveMsg ? <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{moveMsg}</p> : null}
               <p className="mt-4 text-xs text-muted">Note: BASR decisions are recorded only in the BASR workspace by the BASR Director role — never from this page.</p>
             </Card>
+            {store.live ? (
+              <Card className="p-5 lg:col-span-3">
+                <h2 className="text-[20px] font-semibold text-navy-900">What you can do here</h2>
+                {capsError ? (
+                  <p className="mt-2 text-sm text-muted">Capabilities could not be loaded ({capsError}). Actions below are not shown rather than guessed.</p>
+                ) : !caps ? (
+                  <p className="mt-2 text-sm text-muted">Loading your permissions for this case…</p>
+                ) : (
+                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <p className="text-sm font-medium text-navy-900">Available to you</p>
+                      <ul className="mt-1 space-y-1 text-sm text-muted">
+                        {caps.allowedActions.map((a) => <li key={a}>✓ {a.replace(/_/g, " ")}</li>)}
+                        {caps.allowedActions.length === 0 ? <li>Nothing — see the blocked list.</li> : null}
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-navy-900">Not available — and why</p>
+                      <ul className="mt-1 space-y-1 text-sm text-muted">
+                        {caps.blockedActions.map((b) => <li key={b.action}><span className="font-medium text-navy-900">{b.action.replace(/_/g, " ")}</span> — {b.reason}</li>)}
+                        {caps.blockedActions.length === 0 ? <li>Nothing is blocked.</li> : null}
+                      </ul>
+                    </div>
+                  </div>
+                )}
+                <p className="mt-3 text-xs text-muted">Computed by the live API from your role, your assignment to this case and its workflow state. Blocked actions are shown with their reason instead of appearing as working controls.</p>
+              </Card>
+            ) : null}
           </div>
         ) : null}
 

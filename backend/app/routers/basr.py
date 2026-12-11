@@ -1,8 +1,16 @@
 """BASR workspace: meetings, agenda, decisions. Decisions are recorded
-by humans only — the system never auto-approves or auto-rejects a case."""
+by humans only — the system never auto-approves or auto-rejects a case.
+
+Capabilities (borrow #4): GET /decisions/{id} returns the decision
+with its capability response, and GET /decisions/{id}/capabilities
+returns the capabilities alone. A decision record itself is immutable
+(append-only audit trigger, borrow #3), so the capability set is
+view + record-a-further-decision, computed from the case's workflow
+state (see app/capabilities.py)."""
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from ..auth import CurrentUser, require_roles
+from ..auth import CurrentUser, assert_same_tenant, get_current_user, require_roles
+from ..capabilities import compute_basr_decision_capabilities
 from ..database import get_db
 from .. import models, schemas
 
@@ -30,6 +38,32 @@ def record_decision(body: schemas.BasrDecisionCreate, db: Session = Depends(get_
                            details=f"BASR decision {body.decision_type} by {body.decision_maker}"))
     db.commit(); db.refresh(d)
     return {"id": d.id, "decision_type": d.decision_type, "approval_ref": d.approval_ref}
+
+@router.get("/decisions/{decision_id}")
+def get_decision(decision_id: str, db: Session = Depends(get_db),
+                 user: CurrentUser = Depends(get_current_user)):
+    d = db.query(models.BasrDecision).filter(models.BasrDecision.id == decision_id).first()
+    if not d:
+        raise HTTPException(404, "Decision not found")
+    assert_same_tenant(user, d.tenant_id)
+    caps = compute_basr_decision_capabilities(db, user, d)
+    return {"id": d.id, "case_id": d.case_id, "meeting_id": d.meeting_id,
+            "agenda_item_id": d.agenda_item_id, "decision_type": d.decision_type,
+            "decision_date": str(d.decision_date), "approval_ref": d.approval_ref,
+            "decision_maker": d.decision_maker, "remarks": d.remarks,
+            "capabilities": caps}
+
+
+@router.get("/decisions/{decision_id}/capabilities",
+            response_model=schemas.BasrDecisionCapabilitiesOut)
+def get_decision_capabilities(decision_id: str, db: Session = Depends(get_db),
+                              user: CurrentUser = Depends(get_current_user)):
+    d = db.query(models.BasrDecision).filter(models.BasrDecision.id == decision_id).first()
+    if not d:
+        raise HTTPException(404, "Decision not found")
+    assert_same_tenant(user, d.tenant_id)
+    return compute_basr_decision_capabilities(db, user, d)
+
 
 @router.get("/meetings")
 def list_meetings(db: Session = Depends(get_db),
