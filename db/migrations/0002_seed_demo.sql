@@ -22,17 +22,42 @@ INSERT INTO roles (id, name, label, is_system) VALUES ('role-external_examiner',
 INSERT INTO roles (id, name, label, is_system) VALUES ('role-student','student','Student / Research Scholar', TRUE);
 INSERT INTO roles (id, name, label, is_system) VALUES ('role-coe_staff','coe_staff','Controller of Examinations Staff', TRUE);
 INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-sci','gu-tenant-001','Faculty of Sciences','SCI');
-INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-arts','gu-tenant-001','Faculty of Arts & Social Sciences','ARTS');
-INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-comp','gu-tenant-001','Faculty of Computing & IT','COMP');
+INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-arts','gu-tenant-001','Faculty of Arts','ARTS');
+INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-agri','gu-tenant-001','Faculty of Agricultural Sciences','AGRI');
+INSERT INTO faculties (id, tenant_id, name, code) VALUES ('fac-mgmt','gu-tenant-001','Faculty of Management & Social Sciences','MGMT');
 INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-math','gu-tenant-001','fac-sci','Mathematics','MATH');
 INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-bot','gu-tenant-001','fac-sci','Botany','BOT');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-chem','gu-tenant-001','fac-sci','Chemistry','CHEM');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-cs','gu-tenant-001','fac-sci','Computer Science & IT','CS');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-phys','gu-tenant-001','fac-sci','Physics','PHYS');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-stats','gu-tenant-001','fac-sci','Statistics','STAT');
 INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-zoo','gu-tenant-001','fac-sci','Zoology','ZOO');
-INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-cs','gu-tenant-001','fac-comp','Computer Science','CS');
-INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-eco','gu-tenant-001','fac-arts','Economics','ECO');
-INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-lin','gu-tenant-001','fac-arts','Linguistics','LIN');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-english','gu-tenant-001','fac-arts','English','ENG');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-hist','gu-tenant-001','fac-arts','History & Political Science','HIST');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-islamic','gu-tenant-001','fac-arts','Islamic Studies','ISL');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-saraiki','gu-tenant-001','fac-arts','Saraiki and Balochi','SAR');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-urdu','gu-tenant-001','fac-arts','Urdu','URDU');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-agri-eng','gu-tenant-001','fac-agri','Agri. Engineering and Technology','AGRIENG');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-agri-ext','gu-tenant-001','fac-agri','Agri. Extension & Education','AGRIEXT');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-agronomy','gu-tenant-001','fac-agri','Agronomy','AGRO');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-animal','gu-tenant-001','fac-agri','Animal Sciences','ANIM');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-food','gu-tenant-001','fac-agri','Food Science & Technology','FOOD');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-forestry','gu-tenant-001','fac-agri','Forestry, Range And Wildlife','FOR');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-hort','gu-tenant-001','fac-agri','Horticulture','HORT');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-pbg','gu-tenant-001','fac-agri','Plant Breeding and Genetics','PBG');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-plant-path','gu-tenant-001','fac-agri','Plant Pathology','PPATH');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-plant-prot','gu-tenant-001','fac-agri','Plant Protection','PPROT');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-soil','gu-tenant-001','fac-agri','Soil and Environmental Sciences','SOIL');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-bba','gu-tenant-001','fac-mgmt','Business Administration','BBA');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-eco','gu-tenant-001','fac-mgmt','Economics','ECO');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-edu','gu-tenant-001','fac-mgmt','Education','EDU');
+INSERT INTO departments (id, tenant_id, faculty_id, name, code) VALUES ('dept-soc','gu-tenant-001','fac-mgmt','Sociology','SOC');
 INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-mphil','gu-tenant-001','dept-math','MPhil','MPhil', TRUE);
 INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-phd','gu-tenant-001','dept-math','PhD','PhD', TRUE);
 INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-ms','gu-tenant-001','dept-cs','MS','MS', TRUE);
+INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-mphil-eng','gu-tenant-001','dept-english','MPhil','MPhil', TRUE);
+INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-phd-eng','gu-tenant-001','dept-english','PhD','PhD', TRUE);
+INSERT INTO programs (id, tenant_id, department_id, name, degree_level, thesis_required) VALUES ('prog-ms-eng','gu-tenant-001','dept-english','MS','MS', TRUE);
 INSERT INTO academic_sessions (id, tenant_id, program_id, label, academic_year) VALUES ('sess-f24','gu-tenant-001','prog-mphil','Fall 2024','2024-25'),('sess-f25','gu-tenant-001','prog-phd','Fall 2025','2025-26');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-admin','gu-tenant-001','admin-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Demo University Admin', TRUE, TRUE),('user-basr','gu-tenant-001','basr-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Demo BASR Director', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-admin','role-university_admin','gu-tenant-001'),('user-basr','role-basr_director','gu-tenant-001');
@@ -47,7 +72,7 @@ INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-sup3','role-s
 INSERT INTO supervisors (id, tenant_id, user_id, department_id, designation, max_students, is_hec_approved) VALUES ('sup-3','gu-tenant-001','user-sup3','dept-eco','Professor (demo)', 8, TRUE);
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-sup4','gu-tenant-001','sup4-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Dr. D. Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-sup4','role-supervisor','gu-tenant-001');
-INSERT INTO supervisors (id, tenant_id, user_id, department_id, designation, max_students, is_hec_approved) VALUES ('sup-4','gu-tenant-001','user-sup4','dept-lin','Professor (demo)', 8, TRUE);
+INSERT INTO supervisors (id, tenant_id, user_id, department_id, designation, max_students, is_hec_approved) VALUES ('sup-4','gu-tenant-001','user-sup4','dept-english','Professor (demo)', 8, TRUE);
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-sup5','gu-tenant-001','sup5-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Dr. E. Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-sup5','role-supervisor','gu-tenant-001');
 INSERT INTO supervisors (id, tenant_id, user_id, department_id, designation, max_students, is_hec_approved) VALUES ('sup-5','gu-tenant-001','user-sup5','dept-zoo','Professor (demo)', 8, TRUE);
@@ -71,7 +96,7 @@ INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu3','role-s
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-3','gu-tenant-001','user-stu3','GU-DEMO-2024-003','prog-phd','sess-f24','dept-eco','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu4','gu-tenant-001','stu4-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Usman Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu4','role-student','gu-tenant-001');
-INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-4','gu-tenant-001','user-stu4','GU-DEMO-2025-004','prog-mphil','sess-f24','dept-lin','active');
+INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-4','gu-tenant-001','user-stu4','GU-DEMO-2025-004','prog-mphil-eng','sess-f24','dept-english','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu5','gu-tenant-001','stu5-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Maryam Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu5','role-student','gu-tenant-001');
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-5','gu-tenant-001','user-stu5','GU-DEMO-2024-005','prog-mphil','sess-f24','dept-zoo','active');
@@ -86,7 +111,7 @@ INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu8','role-s
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-8','gu-tenant-001','user-stu8','GU-DEMO-2025-008','prog-phd','sess-f24','dept-math','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu9','gu-tenant-001','stu9-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Zainab Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu9','role-student','gu-tenant-001');
-INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-9','gu-tenant-001','user-stu9','GU-DEMO-2024-009','prog-mphil','sess-f24','dept-lin','active');
+INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-9','gu-tenant-001','user-stu9','GU-DEMO-2024-009','prog-mphil','sess-f24','dept-english','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu10','gu-tenant-001','stu10-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Omar Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu10','role-student','gu-tenant-001');
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-10','gu-tenant-001','user-stu10','GU-DEMO-2025-010','prog-phd','sess-f24','dept-math','active');
@@ -110,10 +135,10 @@ INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu16','role-
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-16','gu-tenant-001','user-stu16','GU-DEMO-2025-016','prog-mphil','sess-f24','dept-math','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu17','gu-tenant-001','stu17-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Saad Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu17','role-student','gu-tenant-001');
-INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-17','gu-tenant-001','user-stu17','GU-DEMO-2024-017','prog-phd','sess-f24','dept-lin','active');
+INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-17','gu-tenant-001','user-stu17','GU-DEMO-2024-017','prog-phd-eng','sess-f24','dept-english','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu18','gu-tenant-001','stu18-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Laiba Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu18','role-student','gu-tenant-001');
-INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-18','gu-tenant-001','user-stu18','GU-DEMO-2025-018','prog-ms','sess-f24','dept-lin','active');
+INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-18','gu-tenant-001','user-stu18','GU-DEMO-2025-018','prog-ms-eng','sess-f24','dept-english','active');
 INSERT INTO users (id, tenant_id, email, password_hash, full_name, is_active, is_verified) VALUES ('user-stu19','gu-tenant-001','stu19-demo@gu-thesistrack.test','$2b$12$osBnl9U4SYKOY..mElU9nuQSwM23PeyOu3cBAw2lKAOozbzNGOLUe','Hamza Demo (fictional)', TRUE, TRUE);
 INSERT INTO user_roles (user_id, role_id, tenant_id) VALUES ('user-stu19','role-student','gu-tenant-001');
 INSERT INTO research_students (id, tenant_id, user_id, registration_no, program_id, session_id, department_id, status) VALUES ('stu-19','gu-tenant-001','user-stu19','GU-DEMO-2024-019','prog-mphil','sess-f24','dept-math','active');
@@ -170,7 +195,7 @@ INSERT INTO research_cases (id, tenant_id, case_ref, student_id, supervisor_id, 
 INSERT INTO workflow_instances (id, tenant_id, case_id, workflow_id, current_stage_id, status) VALUES ('wfi-02','gu-tenant-001','case-02','wf-default','stage-03','in_progress');
 INSERT INTO research_cases (id, tenant_id, case_ref, student_id, supervisor_id, title, research_area, current_stage_id, current_status, progress_percent, is_demo) VALUES ('case-03','gu-tenant-001','TT-GU-DEMO-003','stu-3','sup-3','Microfinance Access and Household Income in South Punjab','Economics', 'stage-05', 'in_progress', 14, TRUE);
 INSERT INTO workflow_instances (id, tenant_id, case_id, workflow_id, current_stage_id, status) VALUES ('wfi-03','gu-tenant-001','case-03','wf-default','stage-05','in_progress');
-INSERT INTO research_cases (id, tenant_id, case_ref, student_id, supervisor_id, title, research_area, current_stage_id, current_status, progress_percent, is_demo) VALUES ('case-04','gu-tenant-001','TT-GU-DEMO-004','stu-4','sup-4','Saraiki-Urdu Code-Switching in Dera Ghazi Khan Classrooms','Linguistics', 'stage-06', 'in_progress', 18, TRUE);
+INSERT INTO research_cases (id, tenant_id, case_ref, student_id, supervisor_id, title, research_area, current_stage_id, current_status, progress_percent, is_demo) VALUES ('case-04','gu-tenant-001','TT-GU-DEMO-004','stu-4','sup-4','Saraiki-Urdu Code-Switching in Dera Ghazi Khan Classrooms','English', 'stage-06', 'in_progress', 18, TRUE);
 INSERT INTO workflow_instances (id, tenant_id, case_id, workflow_id, current_stage_id, status) VALUES ('wfi-04','gu-tenant-001','case-04','wf-default','stage-06','in_progress');
 INSERT INTO research_cases (id, tenant_id, case_ref, student_id, supervisor_id, title, research_area, current_stage_id, current_status, progress_percent, is_demo) VALUES ('case-05','gu-tenant-001','TT-GU-DEMO-005','stu-5','sup-5','Seasonal Variation of Indus River Fish Diversity near Taunsa','Zoology', 'stage-08', 'in_progress', 25, TRUE);
 INSERT INTO workflow_instances (id, tenant_id, case_id, workflow_id, current_stage_id, status) VALUES ('wfi-05','gu-tenant-001','case-05','wf-default','stage-08','in_progress');
@@ -211,9 +236,9 @@ INSERT INTO compliance_rules (id, tenant_id, rule_code, description, effective_f
 INSERT INTO notifications (id, tenant_id, user_id, case_id, event_type, channel, title, body, status) VALUES ('notif-001','gu-tenant-001','user-stu1','case-01','synopsis_submitted','in_app','Synopsis submitted','Demo notification: synopsis for TT-GU-DEMO-001 was submitted.','sent'),('notif-002','gu-tenant-001','user-sup1','case-01','supervisor_review_pending','in_app','Supervisor review pending','Demo notification: a synopsis awaits your review.','sent'),('notif-003','gu-tenant-001','user-stu2','case-02','deadline_approaching','in_app','Deadline approaching','Demo notification: stage deadline in 3 days.','sent');
 INSERT INTO integration_settings (id, tenant_id, provider, is_configured, is_enabled, last_test_status) VALUES ('int-wa','gu-tenant-001','whatsapp', FALSE, FALSE, 'not_configured'),('int-email','gu-tenant-001','email', FALSE, FALSE, 'not_configured'),('int-turnitin','gu-tenant-001','turnitin', FALSE, FALSE, 'not_configured'),('int-doi','gu-tenant-001','doi_crossref', FALSE, FALSE, 'not_configured');
 -- Verification counts (run after seeding):
--- SELECT 'faculties', count(*) FROM faculties; -- expect 3
--- SELECT 'departments', count(*) FROM departments; -- expect 6
--- SELECT 'programs', count(*) FROM programs; -- expect 3
+-- SELECT 'faculties', count(*) FROM faculties; -- expect 4
+-- SELECT 'departments', count(*) FROM departments; -- expect 27
+-- SELECT 'programs', count(*) FROM programs; -- expect 6
 -- SELECT 'research_students', count(*) FROM research_students; -- expect 25
 -- SELECT 'supervisors', count(*) FROM supervisors; -- expect 8
 -- SELECT 'research_cases', count(*) FROM research_cases; -- expect 15

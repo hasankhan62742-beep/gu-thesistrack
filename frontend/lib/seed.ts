@@ -28,13 +28,18 @@ export const FACULTIES: Faculty[] = [
   },
   {
     "id": "fac-arts",
-    "name": "Faculty of Arts & Social Sciences",
+    "name": "Faculty of Arts",
     "code": "ARTS"
   },
   {
-    "id": "fac-comp",
-    "name": "Faculty of Computing & IT",
-    "code": "COMP"
+    "id": "fac-agri",
+    "name": "Faculty of Agricultural Sciences",
+    "code": "AGRI"
+  },
+  {
+    "id": "fac-mgmt",
+    "name": "Faculty of Management & Social Sciences",
+    "code": "MGMT"
   }
 ];
 export const DEPARTMENTS: Department[] = [
@@ -51,28 +56,154 @@ export const DEPARTMENTS: Department[] = [
     "code": "BOT"
   },
   {
+    "id": "dept-chem",
+    "facultyId": "fac-sci",
+    "name": "Chemistry",
+    "code": "CHEM"
+  },
+  {
+    "id": "dept-cs",
+    "facultyId": "fac-sci",
+    "name": "Computer Science & IT",
+    "code": "CS"
+  },
+  {
+    "id": "dept-phys",
+    "facultyId": "fac-sci",
+    "name": "Physics",
+    "code": "PHYS"
+  },
+  {
+    "id": "dept-stats",
+    "facultyId": "fac-sci",
+    "name": "Statistics",
+    "code": "STAT"
+  },
+  {
     "id": "dept-zoo",
     "facultyId": "fac-sci",
     "name": "Zoology",
     "code": "ZOO"
   },
   {
-    "id": "dept-cs",
-    "facultyId": "fac-comp",
-    "name": "Computer Science",
-    "code": "CS"
+    "id": "dept-english",
+    "facultyId": "fac-arts",
+    "name": "English",
+    "code": "ENG"
+  },
+  {
+    "id": "dept-hist",
+    "facultyId": "fac-arts",
+    "name": "History & Political Science",
+    "code": "HIST"
+  },
+  {
+    "id": "dept-islamic",
+    "facultyId": "fac-arts",
+    "name": "Islamic Studies",
+    "code": "ISL"
+  },
+  {
+    "id": "dept-saraiki",
+    "facultyId": "fac-arts",
+    "name": "Saraiki and Balochi",
+    "code": "SAR"
+  },
+  {
+    "id": "dept-urdu",
+    "facultyId": "fac-arts",
+    "name": "Urdu",
+    "code": "URDU"
+  },
+  {
+    "id": "dept-agri-eng",
+    "facultyId": "fac-agri",
+    "name": "Agri. Engineering and Technology",
+    "code": "AGRIENG"
+  },
+  {
+    "id": "dept-agri-ext",
+    "facultyId": "fac-agri",
+    "name": "Agri. Extension & Education",
+    "code": "AGRIEXT"
+  },
+  {
+    "id": "dept-agronomy",
+    "facultyId": "fac-agri",
+    "name": "Agronomy",
+    "code": "AGRO"
+  },
+  {
+    "id": "dept-animal",
+    "facultyId": "fac-agri",
+    "name": "Animal Sciences",
+    "code": "ANIM"
+  },
+  {
+    "id": "dept-food",
+    "facultyId": "fac-agri",
+    "name": "Food Science & Technology",
+    "code": "FOOD"
+  },
+  {
+    "id": "dept-forestry",
+    "facultyId": "fac-agri",
+    "name": "Forestry, Range And Wildlife",
+    "code": "FOR"
+  },
+  {
+    "id": "dept-hort",
+    "facultyId": "fac-agri",
+    "name": "Horticulture",
+    "code": "HORT"
+  },
+  {
+    "id": "dept-pbg",
+    "facultyId": "fac-agri",
+    "name": "Plant Breeding and Genetics",
+    "code": "PBG"
+  },
+  {
+    "id": "dept-plant-path",
+    "facultyId": "fac-agri",
+    "name": "Plant Pathology",
+    "code": "PPATH"
+  },
+  {
+    "id": "dept-plant-prot",
+    "facultyId": "fac-agri",
+    "name": "Plant Protection",
+    "code": "PPROT"
+  },
+  {
+    "id": "dept-soil",
+    "facultyId": "fac-agri",
+    "name": "Soil and Environmental Sciences",
+    "code": "SOIL"
+  },
+  {
+    "id": "dept-bba",
+    "facultyId": "fac-mgmt",
+    "name": "Business Administration",
+    "code": "BBA"
   },
   {
     "id": "dept-eco",
-    "facultyId": "fac-arts",
+    "facultyId": "fac-mgmt",
     "name": "Economics",
     "code": "ECO"
   },
   {
-    "id": "dept-lin",
-    "facultyId": "fac-arts",
-    "name": "Linguistics",
-    "code": "LIN"
+    "id": "dept-edu",
+    "facultyId": "fac-mgmt",
+    "name": "Education",
+    "code": "EDU"
+  },
+  {
+    "id": "dept-soc",
+    "facultyId": "fac-mgmt",
+    "name": "Sociology",
+    "code": "SOC"
   }
 ];
 export const PROGRAMS: Program[] = [
@@ -91,6 +222,24 @@ export const PROGRAMS: Program[] = [
   {
     "id": "prog-ms",
     "departmentId": "dept-cs",
+    "name": "MS",
+    "degreeLevel": "MS"
+  },
+  {
+    "id": "prog-mphil-eng",
+    "departmentId": "dept-english",
+    "name": "MPhil",
+    "degreeLevel": "MPhil"
+  },
+  {
+    "id": "prog-phd-eng",
+    "departmentId": "dept-english",
+    "name": "PhD",
+    "degreeLevel": "PhD"
+  },
+  {
+    "id": "prog-ms-eng",
+    "departmentId": "dept-english",
     "name": "MS",
     "degreeLevel": "MS"
   }
@@ -135,9 +284,9 @@ export const STUDENTS: Student[] = [
     "name": "Usman Demo (fictional)",
     "email": "stu4-demo@gu-thesistrack.test",
     "registrationNo": "GU-DEMO-2025-004",
-    "programId": "prog-mphil",
+    "programId": "prog-mphil-eng",
     "sessionId": "sess-f24",
-    "departmentId": "dept-lin",
+    "departmentId": "dept-english",
     "status": "active"
   },
   {
@@ -190,9 +339,9 @@ export const STUDENTS: Student[] = [
     "name": "Zainab Demo (fictional)",
     "email": "stu9-demo@gu-thesistrack.test",
     "registrationNo": "GU-DEMO-2024-009",
-    "programId": "prog-mphil",
+    "programId": "prog-phd-eng",
     "sessionId": "sess-f24",
-    "departmentId": "dept-lin",
+    "departmentId": "dept-english",
     "status": "active"
   },
   {
@@ -278,9 +427,9 @@ export const STUDENTS: Student[] = [
     "name": "Saad Demo (fictional)",
     "email": "stu17-demo@gu-thesistrack.test",
     "registrationNo": "GU-DEMO-2024-017",
-    "programId": "prog-phd",
+    "programId": "prog-phd-eng",
     "sessionId": "sess-f24",
-    "departmentId": "dept-lin",
+    "departmentId": "dept-english",
     "status": "active"
   },
   {
@@ -289,9 +438,9 @@ export const STUDENTS: Student[] = [
     "name": "Laiba Demo (fictional)",
     "email": "stu18-demo@gu-thesistrack.test",
     "registrationNo": "GU-DEMO-2025-018",
-    "programId": "prog-ms",
+    "programId": "prog-ms-eng",
     "sessionId": "sess-f24",
-    "departmentId": "dept-lin",
+    "departmentId": "dept-english",
     "status": "active"
   },
   {
@@ -405,7 +554,7 @@ export const SUPERVISORS: Supervisor[] = [
     "userId": "user-sup4",
     "name": "Dr. D. Demo (fictional)",
     "email": "sup4-demo@gu-thesistrack.test",
-    "departmentId": "dept-lin",
+    "departmentId": "dept-english",
     "designation": "Professor (demo)",
     "maxStudents": 8
   },
@@ -758,12 +907,12 @@ export const CASES: ResearchCase[] = [
     "supervisorId": "sup-4",
     "supervisorName": "Dr. D. Demo (fictional)",
     "title": "Saraiki-Urdu Code-Switching in Dera Ghazi Khan Classrooms",
-    "researchArea": "Linguistics",
+    "researchArea": "English",
     "currentStageId": "stage-06",
     "status": "in_progress",
     "progressPercent": 18,
-    "departmentId": "dept-lin",
-    "programId": "prog-mphil"
+    "departmentId": "dept-english",
+    "programId": "prog-mphil-eng"
   },
   {
     "id": "case-05",
@@ -842,8 +991,8 @@ export const CASES: ResearchCase[] = [
     "currentStageId": "stage-15",
     "status": "in_progress",
     "progressPercent": 50,
-    "departmentId": "dept-lin",
-    "programId": "prog-mphil"
+    "departmentId": "dept-english",
+    "programId": "prog-phd-eng"
   },
   {
     "id": "case-10",
@@ -1095,7 +1244,7 @@ export const POLICY_DOC = { title: 'BASR General Instructions', refNo: 'GU-BASR/
 export const SECOND_TENANT_CASES: ResearchCase[] = [
   { id: 'case-du-01', caseRef: 'TT-DU-DEMO-001', studentId: 'stu-du-1', studentName: 'Amina Demo (fictional)', registrationNo: 'DU-DEMO-2025-001', supervisorId: 'sup-du-1', supervisorName: 'Dr. North Demo (fictional)', title: 'Groundwater Quality Mapping in the North Campus District (Demo)', researchArea: 'Environmental Science', currentStageId: 'stage-05', status: 'in_progress', progressPercent: 14, departmentId: 'dept-du-env', programId: 'prog-mphil' },
   { id: 'case-du-02', caseRef: 'TT-DU-DEMO-002', studentId: 'stu-du-2', studentName: 'Bilal Demo North (fictional)', registrationNo: 'DU-DEMO-2025-002', supervisorId: 'sup-du-1', supervisorName: 'Dr. North Demo (fictional)', title: 'Small-Business Credit Scoring with Tabular Models (Demo)', researchArea: 'Computer Science', currentStageId: 'stage-13', status: 'in_progress', progressPercent: 43, departmentId: 'dept-du-cs', programId: 'prog-ms' },
-  { id: 'case-du-03', caseRef: 'TT-DU-DEMO-003', studentId: 'stu-du-3', studentName: 'Hina Demo North (fictional)', registrationNo: 'DU-DEMO-2024-003', supervisorId: 'sup-du-2', supervisorName: 'Dr. South Demo (fictional)', title: 'Bilingual Reading Habits in Primary Schools (Demo)', researchArea: 'Linguistics', currentStageId: 'stage-20', status: 'in_progress', progressPercent: 68, departmentId: 'dept-du-lin', programId: 'prog-phd' },
+  { id: 'case-du-03', caseRef: 'TT-DU-DEMO-003', studentId: 'stu-du-3', studentName: 'Hina Demo North (fictional)', registrationNo: 'DU-DEMO-2024-003', supervisorId: 'sup-du-2', supervisorName: 'Dr. South Demo (fictional)', title: 'Bilingual Reading Habits in Primary Schools (Demo)', researchArea: 'English', currentStageId: 'stage-20', status: 'in_progress', progressPercent: 68, departmentId: 'dept-du-eng', programId: 'prog-phd' },
 ];
 
 // Examiner assignments (demo): 2 assignments.

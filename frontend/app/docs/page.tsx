@@ -159,7 +159,7 @@ export default function DocsPage() {
               <h3 className="font-semibold text-emerald-700">Completed</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
                 <li>Next.js 15 + TypeScript + Tailwind frontend, 25 pages, app shell with role + tenant switchers.</li>
-                <li>Seed data derived exactly from 0002_seed_demo.sql: 3 faculties, 6 departments, 3 programs, 25 scholars, 8 supervisors, 15 cases, 28 stages, 10 compliance rules, 1 BASR meeting, 3 notifications.</li>
+                <li>Seed data derived exactly from 0002_seed_demo.sql: 4 faculties, 27 departments (the real GU structure), 6 programs, 25 scholars, 8 supervisors, 15 cases, 28 stages, 10 compliance rules, 1 BASR meeting, 3 notifications.</li>
                 <li>Client-side compliance engine mirroring backend compliance.py (BASR-01..10) and integrity engine mirroring integrity.py, running on real text.</li>
                 <li>Role-scoped cases, tenant isolation (second fictional tenant), BASR decisions with generated refs, supervisor reviews, viva scheduling/outcomes, document metadata + versioning, submissions that move case stages, progress reports, tickets, notifications with DEMO—NOT SENT simulation, analytics computed from live state, CSV exports, audit log.</li>
                 <li>In-browser QA page (/qa) running real checks.</li>

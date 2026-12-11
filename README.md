@@ -90,11 +90,16 @@ psql "$DATABASE_URL" -f db/migrations/0002_seed_demo.sql   # demo data only
   tenant-scoped, soft-delete via `deleted_at`).
 - `db/migrations/0001_initial.sql` — same schema as the initial migration.
 - `db/migrations/0002_seed_demo.sql` — DEMO seed: 1 tenant (Ghazi
-  University), 3 faculties, 6 departments, 3 programs, 25 fictional
+  University), 4 faculties, 27 departments (the real GU structure per
+  gudgk.edu.pk), 6 programs, 25 fictional
   scholars, 8 fictional supervisors, 15 cases across workflow stages,
   1 BASR meeting + decision, 10 compliance rules, sample notifications.
+  The former fictional "Linguistics" department does not exist at GU:
+  its 4 demo scholars, 1 demo supervisor and their cases moved to the
+  real Department of English (Faculty of Arts). The 21 departments
+  beyond the original 6 hold no demo students or cases.
   Verified counts after seeding (SQLite validation harness, 11 Dec 2026):
-  faculties 3, departments 6, programs 3, students 25, supervisors 8,
+  faculties 4, departments 27, programs 6, students 25, supervisors 8,
   cases 15, workflow stages 28, compliance rules 10, users 35.
 - Regenerate the schema after model changes:
   `python /tmp/gen_db.py` is **not** shipped; regenerate with

@@ -3,7 +3,7 @@
 ## What this is
 Next.js 15 (App Router) + TypeScript + Tailwind CSS 3 frontend for GU ThesisTrack.
 All data in the default build is fictional demo data derived exactly from
-`db/migrations/0002_seed_demo.sql` (3 faculties, 6 departments, 3 programs,
+`db/migrations/0002_seed_demo.sql` (4 faculties, 27 departments, 6 programs,
 25 scholars, 8 supervisors, 15 cases, 28 stages, 10 compliance rules BASR-01..10,
 1 BASR meeting, 3 notifications). Demo auth only — password `demo123` for every
 demo account. No real student records, no real approvals.
