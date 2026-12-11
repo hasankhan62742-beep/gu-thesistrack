@@ -1,0 +1,37 @@
+# GU ThesisTrack — local dev stack (Postgres + API)
+# Usage: cp docs/.env.example .env  (edit secrets)  then:
+#        docker compose -f docs/docker-compose.yml up --build
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: thesistrack
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-change-me}
+      POSTGRES_DB: thesistrack
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thesistrack"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://thesistrack:${POSTGRES_PASSWORD:-dev-only-change-me}@db:5432/thesistrack
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-me-in-production}
+      NOTIFICATION_MODE: ${NOTIFICATION_MODE:-demo}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+volumes:
+  pgdata:

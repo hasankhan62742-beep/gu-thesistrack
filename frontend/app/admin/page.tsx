@@ -1,0 +1,159 @@
+"use client";
+import { useState } from "react";
+import Shell from "@/components/Shell";
+import { useStore, can } from "@/lib/store";
+import { FACULTIES, DEPARTMENTS, PROGRAMS, DEMO_ACCOUNTS, POLICY_DOC } from "@/lib/seed";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Denied } from "@/components/ui";
+import { Settings, Save } from "lucide-react";
+
+export default function AdminPage() {
+  const store = useStore();
+  const allowed = can(store, "admin_settings");
+  const [tab, setTab] = useState<"settings" | "structure" | "users" | "workflow" | "policy" | "integrations">("settings");
+  const [stageEdits, setStageEdits] = useState<Record<string, { name: string; slaDays: number }>>({});
+  const [saved, setSaved] = useState("");
+
+  const saveStage = (id: string) => {
+    const e = stageEdits[id];
+    if (!e) return;
+    store.updateStage(id, { name: e.name, slaDays: e.slaDays });
+    setSaved(`Stage ${id} saved.`);
+  };
+
+  if (!allowed) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Administration</h1>
+        <p className="mt-1 text-sm text-muted">University settings, structure, users, workflow and integrations.</p>
+        <div className="mt-4">
+          <Denied action="Open Administration (Super Admin / University Admin only)" />
+          <p className="mt-3 text-sm text-muted">Your attempt to open this page was recorded. Switch role (top bar) to Super Admin or University Admin to continue.</p>
+        </div>
+      </Shell>
+    );
+  }
+
+  const tabs = [
+    { id: "settings", label: "University Settings" },
+    { id: "structure", label: "Faculties & Departments" },
+    { id: "users", label: "Users & Roles" },
+    { id: "workflow", label: "Workflow Configuration" },
+    { id: "policy", label: "Policy Manager" },
+    { id: "integrations", label: "Integrations" },
+  ] as const;
+
+  return (
+    <Shell>
+      <h1 className="text-[28px] leading-tight font-bold text-navy-900">Administration</h1>
+      <p className="mt-1 text-sm text-muted">University settings, structure, users, workflow and integrations. Changes are saved locally and written to the audit log.</p>
+      {saved ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{saved}</p> : null}
+
+      <div className="mt-5 flex flex-wrap gap-2">
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} className={`rounded-full px-4 py-2 text-sm font-medium ${tab === t.id ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white text-navy-900 hover:bg-slate-50"}`}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === "settings" ? (
+        <Card className="mt-4">
+          <CardHeader title="University Settings" sub="Tenant profile (demo values)" />
+          <div className="grid gap-4 px-5 py-4 md:grid-cols-2">
+            <Field label="University"><input className={inputCls} defaultValue="Ghazi University" readOnly /></Field>
+            <Field label="City / Province"><input className={inputCls} defaultValue="Dera Ghazi Khan, Punjab" readOnly /></Field>
+            <Field label="Website"><input className={inputCls} defaultValue="https://www.gudgk.edu.pk" readOnly /></Field>
+            <Field label="Director BASR (demo)"><input className={inputCls} defaultValue="Director BASR (demo)" readOnly /></Field>
+          </div>
+          <p className="border-t border-slate-100 px-5 py-3 text-xs text-muted">Settings are read-only in this demo build; structure changes are made through the tabs below.</p>
+        </Card>
+      ) : null}
+
+      {tab === "structure" ? (
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <Card><CardHeader title="Faculties" sub="3 (from seed)" />
+            <ul className="divide-y divide-slate-100 px-5">{FACULTIES.map((f) => <li key={f.id} className="py-3 text-sm"><span className="font-medium text-navy-900">{f.name}</span> <Badge tone="slate">{f.code}</Badge></li>)}</ul>
+          </Card>
+          <Card><CardHeader title="Departments" sub="6 (from seed)" />
+            <ul className="divide-y divide-slate-100 px-5">{DEPARTMENTS.map((d) => <li key={d.id} className="py-3 text-sm"><span className="font-medium text-navy-900">{d.name}</span> <Badge tone="slate">{d.code}</Badge><span className="block text-xs text-muted">Faculty: {FACULTIES.find((f) => f.id === d.facultyId)?.name}</span></li>)}</ul>
+          </Card>
+          <Card><CardHeader title="Programs" sub="3 (from seed)" />
+            <ul className="divide-y divide-slate-100 px-5">{PROGRAMS.map((p) => <li key={p.id} className="py-3 text-sm"><span className="font-medium text-navy-900">{p.name}</span> <Badge tone="slate">{p.degreeLevel}</Badge><span className="block text-xs text-muted">Department: {DEPARTMENTS.find((d) => d.id === p.departmentId)?.name}</span></li>)}</ul>
+          </Card>
+        </div>
+      ) : null}
+
+      {tab === "users" ? (
+        <Card className="mt-4">
+          <CardHeader title="Users & Roles" sub={`${DEMO_ACCOUNTS.length} demo accounts · 12 roles · demo password demo123 for all`} />
+          <ul className="divide-y divide-slate-100 px-5">
+            {DEMO_ACCOUNTS.map((a) => (
+              <li key={a.username} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <span><span className="font-medium text-navy-900">{a.name}</span> <span className="text-muted">· {a.email}</span></span>
+                <span><Badge tone="indigo">{a.roleLabel}</Badge> <span className="ml-2 font-mono text-xs text-muted">{a.username}</span></span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+
+      {tab === "workflow" ? (
+        <Card className="mt-4">
+          <CardHeader title="Workflow Configuration — 28 stages" sub="Edit a stage name or SLA days; changes are saved locally and audit-logged" />
+          <ul className="divide-y divide-slate-100 px-5">
+            {store.stages.map((s) => {
+              const e = stageEdits[s.id] ?? { name: s.name, slaDays: s.slaDays };
+              return (
+                <li key={s.id} className="grid gap-2 py-3 md:grid-cols-[40px_1fr_120px_140px_auto] md:items-center">
+                  <span className="text-sm font-bold text-navy-900">{s.order}</span>
+                  <input className={inputCls} value={e.name} onChange={(ev) => setStageEdits({ ...stageEdits, [s.id]: { ...e, name: ev.target.value } })} />
+                  <Field label="SLA days"><input className={inputCls} type="number" min={0} value={e.slaDays} onChange={(ev) => setStageEdits({ ...stageEdits, [s.id]: { ...e, slaDays: Math.max(0, Number(ev.target.value)) } })} /></Field>
+                  <span className="text-xs text-muted">Owner: {s.ownerRole} · Escalation: {s.escalationRole}{s.mandatoryApproval ? " · Mandatory approval" : ""}</span>
+                  <Btn variant="secondary" onClick={() => saveStage(s.id)}><Save className="h-4 w-4" /> Save</Btn>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      ) : null}
+
+      {tab === "policy" ? (
+        <Card className="mt-4">
+          <CardHeader title="Policy Manager" sub={`Source policy: ${POLICY_DOC.title} (${POLICY_DOC.refNo}, ${POLICY_DOC.issuedDate}, v${POLICY_DOC.version})`} />
+          <ul className="divide-y divide-slate-100 px-5">
+            {store.rules.map((r) => (
+              <li key={r.code} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div>
+                  <p className="text-sm font-medium text-navy-900">{r.code} — {r.description}</p>
+                  <p className="text-xs text-slate-400">v{r.version} · Source {r.sourceRef} · Approved by {r.approvedBy}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => store.updateRule(r.code, { isActive: !r.isActive })} className={`rounded-full px-3 py-1.5 text-xs font-medium ${r.isActive ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>{r.isActive ? "Active" : "Inactive"}</button>
+                  <button onClick={() => store.updateRule(r.code, { version: r.version + 1 })} className="rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-medium text-emerald-800">Bump version</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+
+      {tab === "integrations" ? (
+        <Card className="mt-4">
+          <CardHeader title="Integration Settings" sub="All providers are NOT CONFIGURED in this demo — nothing is really connected" />
+          <ul className="divide-y divide-slate-100 px-5">
+            {[
+              { name: "WhatsApp (Cloud API)", desc: "Adapter interface: send template message → POST /api/v1/notifications/send-whatsapp. No token, no phone number id, no webhook secret configured. Sends are DEMO stubs only.", status: "NOT CONFIGURED" },
+              { name: "Email (SMTP / Resend)", desc: "Adapter interface: send mail → configured provider. No SMTP host, credentials or API key configured. Sends are DEMO stubs only.", status: "NOT CONFIGURED" },
+              { name: "Turnitin", desc: "Adapter interface: submit document → similarity report webhook. No Turnitin account or API key configured. Similarity percentages in this app come only from uploaded reports, never from a Turnitin run.", status: "NOT CONFIGURED" },
+              { name: "DOI / Crossref", desc: "Adapter interface: resolve DOI → metadata lookup. Not configured — DOIs are reported unverified, never authentic solely because a DOI exists.", status: "NOT CONFIGURED" },
+            ].map((i) => (
+              <li key={i.name} className="py-4">
+                <p className="text-sm font-medium text-navy-900">{i.name} <Badge tone="red">{i.status}</Badge></p>
+                <p className="mt-1 text-sm text-slate-600">{i.desc}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="flex items-center gap-2 border-t border-slate-100 px-5 py-3 text-xs text-muted"><Settings className="h-4 w-4" /> Configuration requires real credentials entered by an administrator in a production deployment — never hard-coded, never in this demo.</p>
+        </Card>
+      ) : null}
+    </Shell>
+  );
+}

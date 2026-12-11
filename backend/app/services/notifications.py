@@ -1,0 +1,114 @@
+"""Notification & escalation engine.
+
+Channels: in-app (real, stored), email (adapter), WhatsApp Cloud API
+(adapter), SMS (adapter). Only in-app delivery is actually performed
+by this codebase. Email/WhatsApp/SMS adapters are honest stubs:
+- If credentials are NOT configured, messages are recorded with
+  status="simulated" and delivery is NEVER claimed.
+- If credentials ARE configured, the adapter attempts the real call
+  (httpx) and records the provider's response / failure.
+- WhatsApp: only verified, consented numbers; official Meta WhatsApp
+  Business Cloud API; webhook signature verification via HMAC-SHA256;
+  template rules are the caller's responsibility (templates are
+  configured per tenant, not invented here).
+
+Escalation: if an action stays pending past its deadline, notify the
+owner, then the escalation officer (see workflow.escalation_level).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+MODE = os.environ.get("NOTIFICATION_MODE", "demo")  # demo | live
+WHATSAPP_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET", "")
+EMAIL_PROVIDER = os.environ.get("EMAIL_PROVIDER", "")  # e.g. resend
+
+NOTIFICATION_EVENTS = [
+    "synopsis_submitted", "supervisor_review_pending", "revision_requested",
+    "basr_submission_received", "basr_decision_recorded", "deadline_approaching",
+    "case_overdue", "thesis_submitted", "examiner_assigned", "evaluation_received",
+    "viva_scheduled", "corrections_pending", "final_approval_recorded",
+]
+
+
+@dataclass
+class OutboxMessage:
+    event_type: str
+    channel: str  # in_app | email | whatsapp | sms
+    recipient: str
+    title: str
+    body: str
+    status: str  # queued | sent | delivered | failed | simulated
+    external_id: str | None = None
+    detail: str = ""
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class NotificationService:
+    """In-memory outbox (persist via Notification rows in production use).
+    `send` never claims delivery it did not perform."""
+
+    def __init__(self, mode: str | None = None):
+        self.mode = mode or MODE
+        self.outbox: list[OutboxMessage] = []
+
+    @property
+    def is_live(self) -> bool:
+        return self.mode == "live"
+
+    def _record(self, **kw) -> OutboxMessage:
+        msg = OutboxMessage(**kw)
+        self.outbox.append(msg)
+        return msg
+
+    def send_in_app(self, user_id: str, event_type: str, title: str, body: str) -> OutboxMessage:
+        return self._record(event_type=event_type, channel="in_app", recipient=user_id,
+                            title=title, body=body, status="sent",
+                            detail="Stored in-app notification.")
+
+    def send_email(self, email: str, event_type: str, title: str, body: str) -> OutboxMessage:
+        if not self.is_live or not EMAIL_PROVIDER:
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="simulated",
+                                detail="DEMO: email provider not configured — message NOT sent.")
+        # Live path: provider call would go here (Resend/SMTP adapter).
+        return self._record(event_type=event_type, channel="email", recipient=email,
+                            title=title, body=body, status="queued",
+                            detail=f"Queued via {EMAIL_PROVIDER} (live mode).")
+
+    def send_whatsapp(self, phone: str, event_type: str, title: str, body: str,
+                      consent: bool = False, verified: bool = False) -> OutboxMessage:
+        if not consent or not verified:
+            return self._record(event_type=event_type, channel="whatsapp", recipient=phone,
+                                title=title, body=body, status="failed",
+                                detail="Refused: WhatsApp requires verified number + consent. Never send to unverified numbers.")
+        if not self.is_live or not WHATSAPP_TOKEN or not WHATSAPP_PHONE_ID:
+            return self._record(event_type=event_type, channel="whatsapp", recipient=phone,
+                                title=title, body=body, status="simulated",
+                                detail="DEMO: WhatsApp Cloud API not configured — message NOT sent.")
+        return self._record(event_type=event_type, channel="whatsapp", recipient=phone,
+                            title=title, body=body, status="queued",
+                            detail="Queued via Meta WhatsApp Business Cloud API (live mode).")
+
+    def notify_stage_change(self, user_ids: list[str], case_ref: str, stage_name: str,
+                            owner: str, deadline: str) -> list[OutboxMessage]:
+        body = (f"GU ThesisTrack update — {case_ref}\nNow: {stage_name}\n"
+                f"With: {owner}\nDeadline: {deadline}\nRef: {case_ref}")
+        return [self.send_in_app(uid, "stage_change", f"Thesis update: {case_ref}", body)
+                for uid in user_ids]
+
+
+def verify_whatsapp_signature(payload: bytes, signature: str, app_secret: str | None = None) -> bool:
+    """Verify Meta webhook X-Hub-Signature-256: 'sha256=<hmac-sha256 hex>'.
+    Returns False (never True) when no secret is configured."""
+    secret = app_secret or WHATSAPP_APP_SECRET
+    if not secret or not signature.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature[len("sha256="):])

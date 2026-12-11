@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* GU ThesisTrack design tokens — see tailwind.config.js */
+:root {
+  --navy: #10243a;
+  --navy-deep: #0b1929;
+  --emerald: #176b50;
+  --emerald-2: #23835f;
+  --gold: #c49a45;
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --text: #172638;
+  --text-2: #687789;
+  --border: #e3e9ef;
+  --success: #16835d;
+  --warning: #d49a35;
+  --danger: #c94d4d;
+  --info: #3975b8;
+}
+
+html { scroll-behavior: smooth; }
+body { background: var(--bg); color: var(--text); font-size: 15px; }
+input, select, textarea { outline: none; }
+input:focus, select:focus, textarea:focus { border-color: var(--emerald); box-shadow: 0 0 0 2px rgba(23, 107, 80, 0.15); }
+
+/* Tabular numerals for stats and dates */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Restrained motion; respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
