@@ -5,13 +5,20 @@ Docs: /docs (Swagger) and /redoc — see docs/openapi.yaml for the summary.
 """
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
 
+from .database import engine
 from .routers import (
     admin, analytics, audit, auth, basr, cases, compliance, examiners,
     integrity, notifications, viva, workflows,
 )
+from .routers.auth import limiter as auth_limiter
 
 app = FastAPI(
     title="GU ThesisTrack API",
@@ -20,23 +27,53 @@ app = FastAPI(
                 "adapter stubs in DEMO mode unless configured.",
     version="0.1.0",
 )
+# Rate limiting (slowapi, in-memory, per-process): the login endpoint is
+# capped at 5 attempts/minute per client IP. The handler below turns a
+# limit breach into a 429 instead of an unhandled 500.
+app.state.limiter = auth_limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# CORS origins come from the environment (comma-separated). Production must
+# list the deployed frontend; localhost is the local-dev default only.
+_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS", "http://localhost:3000"
+    ).split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # tighten in production
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 
 for router in (auth.router, cases.router, workflows.router, basr.router,
                compliance.router, integrity.router, examiners.router,
                viva.router, notifications.router, analytics.router,
-               admin.router, audit.router):
+               admin.router, audit.router, documents.router,
+               progress.router, meetings.router, tickets.router):
     app.include_router(router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["health"])
 def health():
-    return {"status": "ok", "service": "gu-thesistrack", "version": "0.1.0"}
+    """Liveness + database check. Returns status ok only when the DB answers.
+    Render uses this as the health-check path."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_status = "ok"
+    except Exception:
+        db_status = "unavailable"
+    body = {"status": "ok" if db_status == "ok" else "error",
+            "service": "gu-thesistrack", "version": "0.1.0",
+            "database": db_status}
+    if db_status != "ok":
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=503, content=body)
+    return body
 
 
 @app.get("/", tags=["health"])

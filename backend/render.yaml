@@ -1,0 +1,33 @@
+# Render Blueprint — GU ThesisTrack API
+# Deploy options (pick one):
+#   A) Blueprint: Render Dashboard -> New -> Blueprint -> connect repo
+#      hasankhan62742-beep/gu-thesistrack, Blueprint file: backend/render.yaml
+#   B) Manual web service: same settings as below; set the env vars by hand.
+# Secrets (sync: false) MUST be set in the Render dashboard — never in this file.
+services:
+  - type: web
+    name: gu-thesistrack-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: ENVIRONMENT
+        value: production
+      - key: NOTIFICATION_MODE
+        value: demo
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://gu-thesistrack.vercel.app
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: EMAIL_FROM
+        value: hello@abdulqadeerml.com
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false

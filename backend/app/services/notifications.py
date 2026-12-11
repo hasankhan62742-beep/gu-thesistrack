@@ -77,10 +77,45 @@ class NotificationService:
             return self._record(event_type=event_type, channel="email", recipient=email,
                                 title=title, body=body, status="simulated",
                                 detail="DEMO: email provider not configured — message NOT sent.")
-        # Live path: provider call would go here (Resend/SMTP adapter).
+        if EMAIL_PROVIDER == "resend":
+            return self._send_email_resend(email, event_type, title, body)
         return self._record(event_type=event_type, channel="email", recipient=email,
-                            title=title, body=body, status="queued",
-                            detail=f"Queued via {EMAIL_PROVIDER} (live mode).")
+                            title=title, body=body, status="failed",
+                            detail=f"Unknown EMAIL_PROVIDER={EMAIL_PROVIDER!r} — message NOT sent.")
+
+    def _send_email_resend(self, email: str, event_type: str, title: str, body: str) -> OutboxMessage:
+        """Real send via the Resend API. Requires RESEND_API_KEY + EMAIL_FROM
+        (a verified sender on the Resend account). Never claims delivery
+        the provider did not confirm: the provider message id is recorded."""
+        import httpx
+
+        api_key = os.environ.get("RESEND_API_KEY", "")
+        sender = os.environ.get("EMAIL_FROM", "")
+        if not api_key or not sender:
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail="Resend not configured: RESEND_API_KEY or EMAIL_FROM missing — message NOT sent.")
+        try:
+            resp = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}",
+                         "Content-Type": "application/json"},
+                json={"from": sender, "to": [email], "subject": title, "text": body},
+                timeout=30,
+            )
+            data = resp.json() if resp.content else {}
+            if resp.status_code in (200, 201) and data.get("id"):
+                return self._record(event_type=event_type, channel="email", recipient=email,
+                                    title=title, body=body, status="sent",
+                                    external_id=str(data["id"]),
+                                    detail="Sent via Resend; provider id recorded.")
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail=f"Resend rejected the send (HTTP {resp.status_code}): {str(data)[:200]}")
+        except Exception as exc:  # network / timeout — never claim a send
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail=f"Resend request failed: {exc!r}"[:300])
 
     def send_whatsapp(self, phone: str, event_type: str, title: str, body: str,
                       consent: bool = False, verified: bool = False) -> OutboxMessage:
