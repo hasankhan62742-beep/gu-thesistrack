@@ -156,3 +156,105 @@ only and never claims a Turnitin result. Next actions (owner: GU):
    `backend/app/services/integrity.py`, run one real submission against
    a test document, and confirm the similarity report round-trips
    before marking it configured.
+
+## 12. Triple Security Layers (workstream (c), 11 Dec 2026)
+
+Implemented, tested locally with TestClient + SQLite (no Postgres on this
+VM — see open items). Full item-by-item status:
+`docs/SECURITY_CHECKLIST.md`.
+
+### What the previous security agent had already built (verified, not assumed)
+`backend/app/security.py` (headers, HSTS, CORS tightening, 1 MB JSON cap,
+generic 500 handler), `backend/app/auth.py` (bcrypt, 15-min JWT, refresh
+rotation + family revocation, lockout constants), `backend/app/mfa.py`
+(TOTP + Fernet-encrypted secrets + hashed recovery codes),
+`backend/app/passwords.py` (12-char mixed-class + denylist policy),
+`backend/app/rls.py` (per-request RLS context), `backend/app/audit.py`,
+`db/migrations/0003_rls.sql` (RLS on every tenant-scoped table),
+`backend/app/routers/auth.py` (login/lockout/MFA/refresh/logout/
+change-password), `tests/test_security.py` (22 tests), `tests/test_rls.py`
+(static tier + live tier that skips without `pgserver`). Workstream (b)
+committed these modules in `d9f307e` because `main`/`auth` import them.
+This workstream verified each one by reading it and running its tests,
+and finished the remaining gaps below.
+
+### Finished by this workstream
+- **Router audit**: every route in all 16 routers checked for a role or
+  permission dependency or an in-handler tenant/row check. No route was
+  missing a check except one latent bug, fixed here:
+  `GET /research-cases` filtered students by the raw JWT `student_id`;
+  a token without it degraded to a `student_id IS NULL` filter, so an
+  older-token student silently saw an empty list instead of their own
+  cases. (No leak was possible: `student_id` is `NOT NULL` in both the
+  model and migration 0001, so the `IS NULL` filter could only ever
+  return zero rows.) It now resolves the student id from the DB
+  (`resolve_student_id`) and returns `[]` when unresolvable (fail
+  closed) — same pattern the meetings/progress routers already use.
+  Verified on the mine-only tree: token without `student_id` → own
+  case only; unresolvable student → `[]`.
+- **`docs/SECURITY_CHECKLIST.md` rewritten** to the verified state (was
+  stale: still listed JWT 60 min, refresh rotation / lockout / MFA /
+  RLS / headers / rate limiting as TODO although the code implemented
+  them). Every item now says DONE vs OPEN with the file that proves it.
+- **Secret scan**: pattern grep over the tree — no matches; no `.env`,
+  key or PEM tracked in git (only placeholder `docs/.env.example`).
+- **Dependency audit**: `pip-audit` on `backend/requirements.txt` —
+  no known vulnerabilities found. `npm audit` could NOT run: the npm
+  registry audit endpoint is blocked in this VM (403 `policy_denied`);
+  run it on a machine with registry access before production.
+- **Verification**: `tests/test_security.py` 22 passed (TestClient +
+  SQLite); frontend `npm run build` passes. Full backend suite
+  (141 collected): **136 passed, 1 failed, 4 skipped** in 540.58 s.
+  The 1 failure is `test_capabilities.py::
+  test_student_on_anothers_case_sees_submit_blocked` — pre-existing in
+  workstream (d)'s capabilities area, verified failing on the pristine
+  tree with this workstream's change stashed (a student on another
+  student's case sees `view_case` in the capabilities *advisory*
+  response; the enforcing `GET /research-cases/{id}` still returns 403,
+  verified in `test_security.py`). The 4 skipped are the live-Postgres
+  RLS tests (`pgserver` not installed on this VM).
+
+### 12.1 Security smoke-test outcomes (local, TestClient + SQLite)
+| Check | Expected | Observed |
+|---|---|---|
+| Cross-tenant read (`GET /research-cases/case-1`, other tenant) | 403 | 403 |
+| Same-tenant other student's case | 403 | 403 |
+| Unauthenticated (`GET /research-cases`, document download) | 401 | 401 |
+| Wrong role (student `POST /admin/users`, student notification send, student similarity-report create) | 403 | 403 |
+| Rate limit (6 rapid failed logins) | 429 | 429 |
+| Lockout (5 failed logins, then correct password) | 423 | 423, still locked; 200 after lock expiry simulated |
+| Expired token / forged token (wrong secret) | 401 | 401 |
+| Access-token lifetime | 900 s (15 min) | 900 s |
+| Refresh rotation (old token single-use; reuse revokes family) | 401 on reuse + family dead | 401 on reuse; replacement token also 401 after family revoke |
+| Logout revokes refresh token | 401 on refresh after logout | 401 |
+| Private download, no auth / wrong tenant / wrong student | 401 / 403 / 403 | 401 / 403 / 403 (owner → 503 storage-not-configured, never a fake URL) |
+| MFA-enforced role login without TOTP | 401 `mfa_required`, no tokens | 401 `mfa_required`, no `access_token` |
+| MFA login with wrong TOTP | 401 | 401 |
+| MFA login with valid TOTP (direct + `/mfa/verify` challenge) | 200 | 200 |
+| MFA enrolment (setup → verify-setup → next login challenges; recovery code works once, then spent) | as described | as described |
+| Student login | 200, `mfa_setup_required: false` | 200, `mfa_setup_required: false` |
+| Security headers on every response (HSTS incl. subdomains, DENY, nosniff, Referrer-Policy, Permissions-Policy, CSP) | present | present |
+| JSON body > 1 MB | 413 | 413 |
+| Generic 500 (exception text / SQL / paths) | generic + `error_id`, nothing leaked | generic + `error_id`, no leak |
+| Production CORS (`*`, localhost dropped) | only Vercel origin | only `https://gu-thesistrack.vercel.app` |
+| Weak password at registration / change-password | 422 | 422 |
+| Change-password revokes all sessions | old refresh 401, old password 401 | 401 / 401 |
+| Login success + failure audited; role grant audited | rows present | `auth.login_success`, `auth.login_failure`, `user.created`, `role.granted` |
+
+### Still open (not claimed as done)
+- **Live RLS verification**: `tests/test_rls.py` live tier skips without
+  `pgserver`; no Postgres on this VM. Run it against real Postgres and
+  apply `0003_rls.sql` before production. Production must connect as a
+  restricted non-superuser role WITHOUT `BYPASSRLS` (a superuser silently
+  bypasses RLS — documented in the migration header).
+- **Live Postgres / Render deploy verification**: backend is not deployed
+  yet; all checks above are local TestClient + SQLite.
+- **`npm audit`**: blocked by registry policy in this VM (see above).
+- **HIBP breached-password lookup**: denylist only, no network lookup.
+- **Malware scan** for uploads; **Sentry / structured access logs**;
+  **live E2E penetration test** against a running instance.
+- **Workflow-transition audit**: no stage-transition write endpoint
+  exists yet, so there is nothing to audit; add the audit write when
+  one is built.
+- No claim is made that the system is "unhackable" — only what was
+  tested above, on SQLite, is asserted.

@@ -2,7 +2,10 @@
 access enforced), create, and stage transitions via the workflow engine."""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from ..auth import CurrentUser, assert_case_access, assert_same_tenant, get_current_user, require_permission
+from ..auth import (
+    CurrentUser, assert_case_access, assert_same_tenant, get_current_user,
+    require_permission, resolve_student_id,
+)
 from ..database import get_db
 from .. import models, schemas
 from ..services import workflow as wf
@@ -16,7 +19,14 @@ def list_cases(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=1
     q = db.query(models.ResearchCase).filter(models.ResearchCase.tenant_id == user.tenant_id,
                                              models.ResearchCase.deleted_at.is_(None))
     if "student" in user.roles:
-        q = q.filter(models.ResearchCase.student_id == user.student_id)
+        # Resolve from the DB when the token carries no student_id (older
+        # tokens): filtering on a raw None would become `student_id IS
+        # NULL` and could surface cases with no student attached. Fail
+        # closed — an unresolvable student sees nothing.
+        sid = user.student_id or resolve_student_id(db, user)
+        if not sid:
+            return []
+        q = q.filter(models.ResearchCase.student_id == sid)
     if status:
         q = q.filter(models.ResearchCase.current_status == status)
     rows = q.offset((page - 1) * page_size).limit(page_size).all()
