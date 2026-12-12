@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..audit import write_audit
 from ..auth import CurrentUser, assert_same_tenant, hash_password, require_roles, ALL_ROLES
 from ..database import get_db
+from ..profiles import load_profiles
 from .. import models, schemas
 from ..services import outbox as outbox_svc
 from ..services.notifications import EMAIL_PROVIDER, NotificationService
@@ -153,16 +154,20 @@ def _set_tenant_context(db: Session, tenant_id: str) -> None:
         pass
 
 
-def _admin_user_out(db: Session, u: models.User) -> schemas.AdminUserOut:
+def _admin_user_out(db: Session, u: models.User,
+                    profile: schemas.ProfileOut | None = None
+                    ) -> schemas.AdminUserOut:
     role_ids = [r.role_id for r in u.roles]
     names = []
     if role_ids:
         names = sorted(r.name for r in db.query(models.Role)
                        .filter(models.Role.id.in_(role_ids)).all())
+    if profile is None:
+        profile = load_profiles(db, u.tenant_id, [u.id])[u.id]
     return schemas.AdminUserOut(
         id=u.id, full_name=u.full_name, email=u.email, roles=names,
         is_active=bool(u.is_active), is_verified=bool(u.is_verified),
-        created_at=u.created_at)
+        created_at=u.created_at, profile=profile)
 
 
 def _target_user(db: Session, admin: CurrentUser, user_id: str) -> models.User:
@@ -178,13 +183,15 @@ def _target_user(db: Session, admin: CurrentUser, user_id: str) -> models.User:
 @router.get("/users", response_model=list[schemas.AdminUserOut])
 def list_users(db: Session = Depends(get_db),
                user: CurrentUser = Depends(require_roles("university_admin", "super_admin"))):
-    """Tenant-scoped user list for the admin Users & Roles table."""
+    """Tenant-scoped user list for the admin Users & Roles table.
+    Includes each user's self-built profile — the admin sees everything."""
     _set_tenant_context(db, user.tenant_id)
     rows = (db.query(models.User)
             .filter(models.User.tenant_id == user.tenant_id,
                     models.User.deleted_at.is_(None))
             .order_by(models.User.created_at.asc()).limit(500).all())
-    return [_admin_user_out(db, u) for u in rows]
+    profiles = load_profiles(db, user.tenant_id, [u.id for u in rows])
+    return [_admin_user_out(db, u, profiles[u.id]) for u in rows]
 
 
 @router.patch("/users/{user_id}/roles", response_model=schemas.AdminUserOut)

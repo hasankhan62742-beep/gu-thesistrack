@@ -33,9 +33,33 @@ export class EmailNotVerifiedError extends Error {
 
 export interface MessageResponse { message: string; email: string; }
 
+/** Self-built profile; fields are null until the user fills them in. */
+export interface UserProfile {
+  faculty_id: string | null; faculty_name: string | null;
+  department_id: string | null; department_name: string | null;
+  semester: number | null; designation: string | null;
+  registration_number: string | null; avatar_data_url: string | null;
+}
+
 export interface AdminUser {
   id: string; full_name: string; email: string; roles: string[];
   is_active: boolean; is_verified: boolean; created_at: string | null;
+  profile: UserProfile;
+}
+
+export interface FacultyWithDepartments {
+  id: string; name: string; code: string;
+  departments: { id: string; name: string; code: string }[];
+}
+
+export interface UpdateProfileBody {
+  full_name?: string;
+  faculty_id?: string | null;
+  department_id?: string | null;
+  semester?: number | null;
+  designation?: string | null;
+  registration_number?: string | null;
+  avatar_data_url?: string | null;
 }
 
 export const ALL_ROLE_NAMES = [
@@ -76,7 +100,7 @@ export interface StageOut { order: number; name: string; sla_days: number; owner
 export interface ComplianceResult { rule_id: string; rule_description: string; result: "pass" | "warning" | "fail" | "not_applicable" | "not_configured"; evidence: string; explanation: string; recommendation: string; rule_version: number; }
 export interface ComplianceReport { results: ComplianceResult[]; score_percent: number; passed: number; failed: number; warnings: number; not_configured: number; score_note: string; }
 
-export interface UserMe { id: string; email: string; full_name: string; tenant_id: string; roles: string[]; }
+export interface UserMe { id: string; email: string; full_name: string; tenant_id: string; roles: string[]; is_active?: boolean; mfa_enabled?: boolean; mfa_setup_required?: boolean; profile: UserProfile; }
 export interface ProgressReportOut { id: string; case_id: string; period_label: string; submitted_by: string; content: string; supervisor_feedback: string | null; status: string; submitted_at: string; }
 export interface MeetingOut { id: string; case_id: string; supervisor_id: string; meeting_date: string; mode: string; notes: string | null; next_action: string | null; }
 export interface TicketOut { id: string; ticket_ref: string; user_id: string; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
@@ -189,6 +213,17 @@ export const api = {
     clearTokens();
   },
   me(): Promise<UserMe> { return request<UserMe>("/auth/me"); },
+  /** Save your own profile (name, faculty, department, semester /
+   *  designation, registration number, profile picture). */
+  updateProfile(body: UpdateProfileBody): Promise<UserMe> {
+    return request<UserMe>("/auth/me/profile", {
+      method: "PATCH", body: JSON.stringify(body),
+    });
+  },
+  /** Live faculties with their departments, for profile dropdowns. */
+  listDepartments(): Promise<FacultyWithDepartments[]> {
+    return request<FacultyWithDepartments[]>("/departments");
+  },
   /** Change the signed-in user's password. The backend revokes ALL
    *  refresh tokens, so every session (including this one) must sign
    *  in again with the new password afterwards. */

@@ -1,0 +1,262 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import Shell from "@/components/Shell";
+import { useStore } from "@/lib/store";
+import {
+  api, ApiError, isLiveBackend,
+  type FacultyWithDepartments, type UserProfile,
+} from "@/lib/api-client";
+import { Card, Btn, Field, inputCls } from "@/components/ui";
+import { Camera, Loader2, CheckCircle2, Save, Trash2 } from "lucide-react";
+
+function errorMessage(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    const d = e.detail as { message?: string } | Array<{ msg?: string }> | string;
+    if (typeof d === "string") return d;
+    if (Array.isArray(d)) {
+      if (d[0]?.msg) return d[0].msg.replace(/^Value error,\s*/, "");
+    } else if (d && typeof d === "object" && d.message) {
+      return d.message;
+    }
+  }
+  return e instanceof Error ? e.message : fallback;
+}
+
+/** Resize the chosen picture in the browser (max 256×256, JPEG) so the
+ *  upload stays small; the server re-checks type and size. */
+function fileToAvatarDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { reject(new Error("Could not process that image.")); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file could not be read as an image. Choose a JPEG or PNG picture."));
+    };
+    img.src = url;
+  });
+}
+
+export default function ProfilePage() {
+  const store = useStore();
+  const role = store.user?.role;
+  const isAdmin = role === "super_admin" || role === "university_admin";
+  const showStudentFields = isAdmin || role === "student";
+  const showDesignation = isAdmin || role !== "student";
+
+  const [loading, setLoading] = useState(isLiveBackend);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [faculties, setFaculties] = useState<FacultyWithDepartments[]>([]);
+  const [fullName, setFullName] = useState("");
+  const [facultyId, setFacultyId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [semester, setSemester] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [avatar, setAvatar] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    let cancelled = false;
+    Promise.all([api.me(), api.listDepartments()])
+      .then(([me, facs]) => {
+        if (cancelled) return;
+        const p: UserProfile = me.profile;
+        setFullName(me.full_name ?? "");
+        setFacultyId(p.faculty_id ?? "");
+        setDepartmentId(p.department_id ?? "");
+        setSemester(p.semester ? String(p.semester) : "");
+        setDesignation(p.designation ?? "");
+        setRegistrationNumber(p.registration_number ?? "");
+        setAvatar(p.avatar_data_url ?? null);
+        setFaculties(facs);
+      })
+      .catch((e) => { if (!cancelled) setError(errorMessage(e, "Could not load your profile.")); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const departments = faculties.find((f) => f.id === facultyId)?.departments ?? [];
+  const initials = (fullName || store.user?.name || "?")
+    .split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setError(""); setSaved(false);
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      setError("Profile picture must be a JPEG or PNG image.");
+      return;
+    }
+    try {
+      setAvatar(await fileToAvatarDataUrl(file));
+    } catch (e) {
+      setError(errorMessage(e, "Could not process that image."));
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(""); setSaved(false);
+    if (!fullName.trim()) { setError("Enter your name."); return; }
+    setSaving(true);
+    try {
+      // Only send the fields this role sees, so saving never clears a
+      // value that is simply not shown (e.g. after a role change).
+      const me = await api.updateProfile({
+        full_name: fullName.trim(),
+        faculty_id: facultyId || null,
+        department_id: departmentId || null,
+        ...(showStudentFields
+          ? {
+              semester: semester ? Number(semester) : null,
+              registration_number: registrationNumber.trim() || null,
+            }
+          : {}),
+        ...(showDesignation
+          ? { designation: designation.trim() || null }
+          : {}),
+        avatar_data_url: avatar,
+      });
+      setFullName(me.full_name ?? fullName);
+      setSaved(true);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save your profile. Try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Shell>
+      <div className="mx-auto w-full max-w-xl">
+        <h1 className="mb-1 text-xl font-bold text-navy-900">My profile</h1>
+        <p className="mb-4 text-sm text-muted">
+          Build your profile — your name, faculty and department
+          {showStudentFields ? ", registration number and semester" : ""}
+          {showDesignation ? " and your designation" : ""}. The university
+          admin can see these details.
+        </p>
+        <Card className="p-6">
+          {!isLiveBackend ? (
+            <p className="text-sm text-muted">
+              Profiles need the live backend, which is not connected in this
+              demo build. Sign in on the live site to build your profile.
+            </p>
+          ) : loading ? (
+            <p className="flex items-center gap-2 text-sm text-muted">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading your profile…
+            </p>
+          ) : (
+            <form onSubmit={submit} className="space-y-4">
+              <div className="flex items-center gap-4">
+                {avatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={avatar} alt="Your profile picture"
+                    className="h-20 w-20 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-700 text-2xl font-bold text-white">
+                    {initials}
+                  </span>
+                )}
+                <div className="space-y-2">
+                  <input ref={fileRef} type="file" accept="image/jpeg,image/png"
+                    className="hidden" aria-label="Choose profile picture"
+                    onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+                  <Btn type="button" variant="secondary" disabled={saving}
+                    onClick={() => fileRef.current?.click()}>
+                    <Camera className="h-4 w-4" /> {avatar ? "Change photo" : "Add photo"}
+                  </Btn>
+                  {avatar ? (
+                    <Btn type="button" variant="secondary" disabled={saving}
+                      onClick={() => setAvatar(null)}>
+                      <Trash2 className="h-4 w-4" /> Remove photo
+                    </Btn>
+                  ) : null}
+                  <p className="text-xs text-muted">JPEG or PNG. It is resized automatically.</p>
+                </div>
+              </div>
+
+              <Field label="Full name">
+                <input className={inputCls} value={fullName} disabled={saving}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Your full name" autoComplete="name" />
+              </Field>
+
+              {showStudentFields ? (
+                <Field label="Registration number">
+                  <input className={inputCls} value={registrationNumber} disabled={saving}
+                    onChange={(e) => setRegistrationNumber(e.target.value)}
+                    placeholder="e.g. 2024-GU-1234" />
+                </Field>
+              ) : null}
+
+              <Field label="Faculty">
+                <select className={inputCls} value={facultyId} disabled={saving}
+                  onChange={(e) => { setFacultyId(e.target.value); setDepartmentId(""); }}>
+                  <option value="">Select faculty…</option>
+                  {faculties.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Department">
+                <select className={inputCls} value={departmentId} disabled={saving || !facultyId}
+                  onChange={(e) => setDepartmentId(e.target.value)}>
+                  <option value="">{facultyId ? "Select department…" : "Select a faculty first"}</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </Field>
+
+              {showStudentFields ? (
+                <Field label="Semester">
+                  <select className={inputCls} value={semester} disabled={saving}
+                    onChange={(e) => setSemester(e.target.value)}>
+                    <option value="">Select semester…</option>
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>Semester {n}</option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
+
+              {showDesignation ? (
+                <Field label="Designation">
+                  <input className={inputCls} value={designation} disabled={saving}
+                    onChange={(e) => setDesignation(e.target.value)}
+                    placeholder="e.g. Assistant Professor" />
+                </Field>
+              ) : null}
+
+              {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+              {saved ? (
+                <p role="status" className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> Profile saved.
+                </p>
+              ) : null}
+              <Btn type="submit" className="w-full justify-center" disabled={saving}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                {saving ? "Saving…" : "Save profile"}
+              </Btn>
+            </form>
+          )}
+        </Card>
+      </div>
+    </Shell>
+  );
+}

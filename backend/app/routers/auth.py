@@ -68,6 +68,7 @@ from ..mfa import (
     recovery_code_matches,
     verify_totp,
 )
+from ..profiles import load_profiles, validate_avatar
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 limiter = Limiter(key_func=get_remote_address, default_limits=[])
@@ -638,11 +639,108 @@ def mfa_disable(request: Request, body: schemas.MfaDisableRequest,
     return {"detail": "MFA disabled"}
 
 
+def _me_out(db: Session, user: CurrentUser) -> schemas.UserOut:
+    row = db.query(models.User).filter(models.User.id == user.id).first()
+    profile = load_profiles(db, user.tenant_id, [user.id])[user.id]
+    return schemas.UserOut(
+        id=user.id, email=user.email,
+        full_name=row.full_name if row else user.email,
+        tenant_id=user.tenant_id, roles=user.roles,
+        is_active=bool(row.is_active) if row else True,
+        mfa_enabled=bool(row.mfa_enabled) if row else False,
+        mfa_setup_required=_mfa_required_for(user.roles)
+        and not (row.mfa_enabled if row else False),
+        profile=profile)
+
+
 @router.get("/me", response_model=schemas.UserOut)
 def me(db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    return _me_out(db, user)
+
+
+@router.patch("/me/profile", response_model=schemas.UserOut)
+def update_my_profile(request: Request, body: schemas.UpdateProfileRequest,
+                      db: Session = Depends(get_db),
+                      user: CurrentUser = Depends(get_current_user)):
+    """Build/update your own profile. Students: name, registration
+    number, faculty, department, semester. Teachers: the same structure
+    fields plus designation. Profile picture as a small data URL.
+    There is deliberately no way to edit anyone else's profile here."""
+    _set_tenant_context(db, user.tenant_id)
     row = db.query(models.User).filter(models.User.id == user.id).first()
-    return schemas.UserOut(id=user.id, email=user.email, full_name=user.email,
-                           tenant_id=user.tenant_id, roles=user.roles,
-                           mfa_enabled=bool(row.mfa_enabled) if row else False,
-                           mfa_setup_required=_mfa_required_for(user.roles)
-                           and not (row.mfa_enabled if row else False))
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Account not found")
+    profile = (db.query(models.UserProfile)
+               .filter(models.UserProfile.user_id == user.id,
+                       models.UserProfile.deleted_at.is_(None))
+               .first())
+    if profile is None:
+        profile = models.UserProfile(user_id=user.id, tenant_id=user.tenant_id)
+        db.add(profile)
+
+    provided = body.model_fields_set
+    changed: list[str] = []
+
+    if "full_name" in provided:
+        name = (body.full_name or "").strip()
+        if not name:
+            raise HTTPException(422, "Name cannot be empty.")
+        row.full_name = name
+        changed.append("full_name")
+
+    # Faculty/department: validate the effective pair after the patch.
+    faculty_id = body.faculty_id if "faculty_id" in provided else profile.faculty_id
+    department_id = (body.department_id if "department_id" in provided
+                     else profile.department_id)
+    department = None
+    if department_id:
+        department = (db.query(models.Department)
+                      .filter(models.Department.id == department_id,
+                              models.Department.tenant_id == user.tenant_id,
+                              models.Department.deleted_at.is_(None))
+                      .first())
+        if department is None:
+            raise HTTPException(422, "Selected department does not exist.")
+        if not faculty_id:
+            faculty_id = department.faculty_id
+    if faculty_id:
+        faculty = (db.query(models.Faculty)
+                   .filter(models.Faculty.id == faculty_id,
+                           models.Faculty.tenant_id == user.tenant_id,
+                           models.Faculty.deleted_at.is_(None))
+                   .first())
+        if faculty is None:
+            raise HTTPException(422, "Selected faculty does not exist.")
+        if department is not None and department.faculty_id != faculty_id:
+            raise HTTPException(
+                422, "Selected department does not belong to the "
+                     "selected faculty.")
+    if "faculty_id" in provided or "department_id" in provided:
+        profile.faculty_id = faculty_id or None
+        profile.department_id = department_id or None
+        changed.append("faculty/department")
+
+    if "semester" in provided:
+        profile.semester = body.semester  # 1-12 enforced by the schema
+        changed.append("semester")
+    if "designation" in provided:
+        profile.designation = (body.designation or "").strip() or None
+        changed.append("designation")
+    if "registration_number" in provided:
+        profile.registration_number = (
+            (body.registration_number or "").strip() or None)
+        changed.append("registration_number")
+    if "avatar_data_url" in provided:
+        avatar = (body.avatar_data_url or "").strip()
+        profile.avatar_data_url = validate_avatar(avatar) if avatar else None
+        changed.append("profile picture")
+
+    db.add(row)
+    db.add(profile)
+    write_audit(db, tenant_id=user.tenant_id, action="user.profile_updated",
+                resource_type="user", resource_id=user.id, actor=user,
+                details=("Profile updated: " + ", ".join(changed))
+                        if changed else "Profile saved (no fields)",
+                ip_address=_client_ip(request))
+    db.commit()
+    return _me_out(db, user)

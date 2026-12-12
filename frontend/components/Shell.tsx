@@ -18,6 +18,7 @@ import {
   BarChart3, Settings, ScrollText, BookMarked, FlaskConical, LogOut, RotateCcw,
   Users, Building2, Route, ClipboardList, CalendarDays, Gavel, FileCheck2,
   Search, ChevronLeft, ChevronRight, ChevronDown, Menu, Lock, X, KeyRound,
+  UserRound,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -88,6 +89,13 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin", label: "Admin", icon: Settings, roles: ["super_admin", "university_admin"] },
       { href: "/qa", label: "QA Checks", icon: FlaskConical, roles: "all" },
       { href: "/docs", label: "Docs & Schema", icon: BookMarked, roles: "all" },
+    ],
+  },
+  {
+    title: "Account",
+    items: [
+      { href: "/profile", label: "My Profile", icon: UserRound, roles: "all" },
+      { href: "/change-password", label: "Change Password", icon: KeyRound, roles: "all" },
     ],
   },
 ];
@@ -274,14 +282,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </>
             ) : null}
 
-            <div className="relative" ref={profileRef}>
+            {/* Static on mobile so the dropdown anchors to the full-width
+                sticky header (never off-screen); relative from sm up. */}
+            <div className="sm:relative" ref={profileRef}>
               <button onClick={() => setProfileOpen(!profileOpen)} className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 text-[11px] font-bold text-white">{store.user.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>
                 <span className="hidden lg:inline">{store.user.name}</span>
                 <ChevronDown className="h-3.5 w-3.5 text-muted" />
               </button>
               {profileOpen ? (
-                <div className="absolute right-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-white shadow-lg">
+                <div className="absolute inset-x-4 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-white shadow-lg sm:inset-x-auto sm:right-0 sm:w-64 sm:max-w-[calc(100vw-2rem)]">
                   <div className="border-b border-line px-4 py-3">
                     <p className="text-sm font-semibold text-ink">{store.user.name}</p>
                     <p className="text-xs text-muted">{store.user.email}</p>
@@ -298,6 +308,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                       <RotateCcw className="h-4 w-4" /> Reset demo data
                     </button>
                   ) : null}
+                  <Link href="/profile" onClick={() => setProfileOpen(false)}
+                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
+                    <UserRound className="h-4 w-4" /> My profile
+                  </Link>
                   <Link href="/change-password" onClick={() => setProfileOpen(false)}
                     className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
                     <KeyRound className="h-4 w-4" /> Change password

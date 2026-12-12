@@ -152,6 +152,13 @@ class UserRole(Base):
 
 
 class UserProfile(Base, _TenantMixin):
+    """Self-built profile (name lives on users.full_name).
+
+    Students fill faculty / department / semester / registration number;
+    teachers fill faculty / department / designation (ohda). The avatar
+    is a small data URL (JPEG/PNG, <= 300 KB decoded — API-enforced).
+    Columns added by migration 0008; the table itself is from 0001.
+    """
     __tablename__ = "user_profiles"
     id = Column(String(36), primary_key=True, default=_uuid)
     user_id = Column(String(36), ForeignKey("users.id"), unique=True, nullable=False)
@@ -159,6 +166,12 @@ class UserProfile(Base, _TenantMixin):
     cnic_last4 = Column(String(4))  # never store full CNIC
     office = Column(String(255))
     bio = Column(Text)
+    # --- Profile builder (migration 0008) ---
+    faculty_id = Column(String(36), ForeignKey("faculties.id"), nullable=True)
+    department_id = Column(String(36), ForeignKey("departments.id"), nullable=True)
+    semester = Column(Integer, nullable=True)
+    registration_number = Column(String(50), nullable=True)
+    avatar_data_url = Column(Text, nullable=True)
 
 
 class Faculty(Base, _TenantMixin):

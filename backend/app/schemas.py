@@ -148,6 +148,44 @@ class UserCreate(BaseModel):
         return v
 
 
+class ProfileOut(BaseModel):
+    """Self-built profile fields; all null until the user fills them in."""
+    faculty_id: str | None = None
+    faculty_name: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    semester: int | None = None
+    designation: str | None = None
+    registration_number: str | None = None
+    avatar_data_url: str | None = None
+
+
+class UpdateProfileRequest(BaseModel):
+    """PATCH /auth/me/profile — own profile only. Every field optional;
+    an explicit null (or empty string for text fields) clears the value,
+    an omitted field is left unchanged."""
+    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    faculty_id: str | None = None
+    department_id: str | None = None
+    semester: int | None = Field(default=None, ge=1, le=12)
+    designation: str | None = Field(default=None, max_length=100)
+    registration_number: str | None = Field(default=None, max_length=50)
+    avatar_data_url: str | None = None
+
+
+class DepartmentOut(BaseModel):
+    id: str
+    name: str
+    code: str
+
+
+class FacultyOut(BaseModel):
+    id: str
+    name: str
+    code: str
+    departments: list[DepartmentOut] = []
+
+
 class UserOut(BaseModel):
     id: str
     email: str
@@ -157,10 +195,12 @@ class UserOut(BaseModel):
     is_active: bool = True
     mfa_enabled: bool = False
     mfa_setup_required: bool = False
+    profile: ProfileOut = ProfileOut()
 
 
 class AdminUserOut(BaseModel):
-    """One row of the admin Users & Roles table."""
+    """One row of the admin Users & Roles table (profile included so the
+    admin sees everything the user filled in)."""
     id: str
     full_name: str
     email: str
@@ -168,6 +208,7 @@ class AdminUserOut(BaseModel):
     is_active: bool = True
     is_verified: bool = False
     created_at: datetime | None = None
+    profile: ProfileOut = ProfileOut()
 
 
 class UpdateUserRolesRequest(BaseModel):

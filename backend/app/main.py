@@ -19,9 +19,9 @@ from .security import (
     resolve_cors_origins,
 )
 from .routers import (
-    admin, analytics, audit, auth, basr, cases, compliance, documents,
-    examiners, integrity, meetings, notifications, progress, tickets,
-    viva, workflows,
+    admin, analytics, audit, auth, basr, cases, compliance, departments,
+    documents, examiners, integrity, meetings, notifications, progress,
+    tickets, viva, workflows,
 )
 from .routers.auth import limiter as auth_limiter
 
@@ -58,7 +58,8 @@ for router in (auth.router, cases.router, workflows.router, basr.router,
                compliance.router, integrity.router, examiners.router,
                viva.router, notifications.router, analytics.router,
                admin.router, audit.router, documents.router,
-               progress.router, meetings.router, tickets.router):
+               progress.router, meetings.router, tickets.router,
+               departments.router):
     app.include_router(router, prefix="/api/v1")
 
 

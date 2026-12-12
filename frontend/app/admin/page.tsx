@@ -134,10 +134,30 @@ export default function AdminPage() {
                 {(liveUsers ?? []).map((u) => (
                   <li key={u.id} className="py-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <span className="font-medium text-navy-900">{u.full_name}</span>
-                        <span className="text-muted"> · {u.email}</span>
-                        {store.user?.email === u.email ? <span className="ml-2 text-xs font-medium text-emerald-700">(you)</span> : null}
+                      <span className="flex items-center gap-2.5">
+                        {u.profile?.avatar_data_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={u.profile.avatar_data_url} alt=""
+                            className="h-9 w-9 shrink-0 rounded-full object-cover" />
+                        ) : (
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[11px] font-bold text-white">
+                            {u.full_name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+                          </span>
+                        )}
+                        <span>
+                          <span className="font-medium text-navy-900">{u.full_name}</span>
+                          <span className="text-muted"> · {u.email}</span>
+                          {store.user?.email === u.email ? <span className="ml-2 text-xs font-medium text-emerald-700">(you)</span> : null}
+                          <span className="block text-xs text-muted">
+                            {[
+                              u.profile?.designation,
+                              u.profile?.registration_number ? `Reg. ${u.profile.registration_number}` : null,
+                              u.profile?.faculty_name,
+                              u.profile?.department_name,
+                              u.profile?.semester ? `Semester ${u.profile.semester}` : null,
+                            ].filter(Boolean).join(" · ") || "Profile not filled in yet"}
+                          </span>
+                        </span>
                       </span>
                       <span className="flex flex-wrap items-center gap-1.5">
                         {u.roles.map((r) => <Badge key={r} tone="indigo">{ROLE_LABELS[r] ?? r}</Badge>)}
