@@ -179,7 +179,7 @@ def _create_document_version(db: Session, user: CurrentUser, case: models.Resear
         doc = models.ThesisDocument(
             tenant_id=user.tenant_id, case_id=case.id, category=category,
             file_name=safe_name, mime_type=mime, file_size_bytes=size,
-            storage_key=key, storage_bucket=storage.BUCKET, uploaded_by=user.id,
+            storage_key=key, storage_bucket=storage.bucket_name(), uploaded_by=user.id,
         )
         db.add(doc)
         db.flush()
@@ -187,6 +187,7 @@ def _create_document_version(db: Session, user: CurrentUser, case: models.Resear
     doc.mime_type = mime
     doc.file_size_bytes = size
     doc.storage_key = key
+    doc.storage_bucket = storage.bucket_name()
     doc.status = "uploaded"
     doc.uploaded_by = user.id
     db.add(models.DocumentVersion(
@@ -334,14 +335,14 @@ async def upload_document(
         doc = models.ThesisDocument(
             tenant_id=user.tenant_id, case_id=case.id, category=category,
             file_name=safe_name, mime_type=sniffed, file_size_bytes=total,
-            storage_key="", storage_bucket=storage.BUCKET, uploaded_by=user.id,
+            storage_key="", storage_bucket=storage.bucket_name(), uploaded_by=user.id,
         )
         db.add(doc)
         db.flush()  # assign doc.id for the storage key
 
     key = f"tenants/{user.tenant_id}/cases/{case.id}/{doc.id}/v{version_no}/{safe_name}"
     try:
-        storage.upload_file(storage.BUCKET, key, data, sniffed)
+        storage.upload_file(storage.bucket_name(), key, data, sniffed)
     except storage.StorageNotConfigured as exc:
         db.rollback()
         raise HTTPException(503, str(exc)) from exc
@@ -353,6 +354,7 @@ async def upload_document(
     doc.mime_type = sniffed
     doc.file_size_bytes = total
     doc.storage_key = key
+    doc.storage_bucket = storage.bucket_name()
     doc.status = "uploaded"
     doc.uploaded_by = user.id
     db.add(models.DocumentVersion(
@@ -390,7 +392,7 @@ def create_upload_session(body: schemas.UploadSessionCreate, db: Session = Depen
         tenant_id=user.tenant_id, case_id=case.id, category=body.category,
         file_name=safe_name, declared_size_bytes=body.declared_size_bytes,
         declared_sha256=body.declared_sha256, declared_mime_type=body.declared_mime_type,
-        status="created", storage_key="", storage_bucket=storage.BUCKET,
+        status="created", storage_key="", storage_bucket=storage.bucket_name(),
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=UPLOAD_SESSION_TTL_MINUTES),
         created_by=user.id,
     )
@@ -437,7 +439,7 @@ async def upload_session_bytes(session_id: str, file: UploadFile = File(...),
             "The file was NOT stored and the session stays 'created'.",
         )
     try:
-        storage.upload_file(s.storage_bucket or storage.BUCKET, s.storage_key, data,
+        storage.upload_file(s.storage_bucket or storage.bucket_name(), s.storage_key, data,
                             s.declared_mime_type)
     except storage.StorageNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -472,9 +474,9 @@ def verify_upload_session(session_id: str, change_note: str | None = None,
     if not storage.storage_configured():
         raise HTTPException(503, "Document storage is not configured; verification cannot re-read the stored bytes.")
     try:
-        data = storage.download_file(s.storage_bucket or storage.BUCKET, s.storage_key)
+        data = storage.download_file(s.storage_bucket or storage.bucket_name(), s.storage_key)
     except storage.StorageError as exc:
-        raise HTTPException(502, f"Storage backend error while verifying: {exc}") from exc
+        raise HTTPException(502, "Storage backend error while verifying") from exc
 
     errors: list[str] = []
     size = len(data)
@@ -523,6 +525,15 @@ def abort_upload_session(session_id: str, db: Session = Depends(get_db),
     s = _get_session(db, user, session_id)
     if s.status in ("verified", "expired"):
         raise HTTPException(409, f"Session is '{s.status}' and cannot be aborted")
+    if s.status == "uploaded" and storage.storage_configured():
+        # Remove the unverified bytes so aborted uploads do not linger
+        # in the private bucket. Best-effort: the abort itself must
+        # not fail because cleanup did.
+        try:
+            storage.delete_file(s.storage_bucket or storage.bucket_name(),
+                                s.storage_key)
+        except storage.StorageError:
+            pass
     s.status = "aborted"
     db.commit()
     db.refresh(s)
@@ -568,15 +579,23 @@ def list_documents(case_id: str | None = Query(None), db: Session = Depends(get_
     return out
 
 
+@router.get("/storage-status")
+def storage_status(user: CurrentUser = Depends(get_current_user)):
+    """Whether private document storage is configured on the server.
+    Lets the UI state the truth instead of hardcoding "not configured".
+    Never exposes credentials — only a boolean and the bucket name."""
+    configured = storage.storage_configured()
+    return {"configured": configured,
+            "bucket": storage.bucket_name() if configured else None}
+
+
 @router.get("/{document_id}", response_model=schemas.DocumentOut)
 def get_document(document_id: str, db: Session = Depends(get_db),
                  user: CurrentUser = Depends(get_current_user)):
     doc = db.query(models.ThesisDocument).filter(models.ThesisDocument.id == document_id).first()
-    if not doc:
+    if not doc or doc.tenant_id != user.tenant_id:
         raise HTTPException(404, "Document not found")
-    case = db.query(models.ResearchCase).filter(models.ResearchCase.id == doc.case_id).first()
-    if case:
-        _case_for(user, db, case.id)
+    _case_for(user, db, doc.case_id)
     last = (db.query(models.DocumentVersion)
             .filter(models.DocumentVersion.document_id == doc.id)
             .order_by(models.DocumentVersion.version.desc()).first())
@@ -611,7 +630,7 @@ def download_document(document_id: str, db: Session = Depends(get_db),
     if not storage.storage_configured():
         raise HTTPException(503, "Document storage is not configured; downloads are unavailable.")
     try:
-        url = storage.create_signed_url(doc.storage_bucket or storage.BUCKET,
+        url = storage.create_signed_url(doc.storage_bucket or storage.bucket_name(),
                                         doc.storage_key, SIGNED_URL_TTL_SECONDS)
     except storage.StorageError as exc:
         raise HTTPException(502, "Storage backend error") from exc

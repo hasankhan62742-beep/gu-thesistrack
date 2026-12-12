@@ -98,9 +98,9 @@ export default function LandingPage() {
           <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#B95A0E]" /> Honest limits of this pilot</h2>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
             <li>Real login is live (JWT, role-based access, audit log). Students and teachers create their own account with an email verification code; roles are granted by the university admin.</li>
-            <li>WhatsApp, notification email and Turnitin are NOT configured yet (email verification codes do work). WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
+            <li>WhatsApp, notification email and Turnitin are NOT configured yet (email verification and password-reset codes do work). WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
             <li>The live backend and database are connected (pilot). The system is a prototype proposed for Ghazi University — it is not yet an official university system.</li>
-            <li>Document uploads are built, but private file storage is not configured yet in this pilot.</li>
+            <li>Document uploads are content-verified and kept in private storage; downloads use short-lived signed links only. If storage is ever unconfigured, uploads are refused — never faked.</li>
             <li>4 faculties and 27 departments are configured. Create your account with an emailed verification code; roles are granted by the admin.</li>
           </ul>
           <div className="mt-4 flex flex-wrap gap-3">

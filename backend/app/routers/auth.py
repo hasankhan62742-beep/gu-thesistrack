@@ -87,6 +87,15 @@ VERIFICATION_CODE_TTL_MINUTES = 15
 VERIFICATION_MAX_ATTEMPTS = 5
 VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
 
+# --- Password reset by email code (migration 0011) -----------------------
+# Same shape as signup verification (6-digit code, hashed at rest,
+# 15-min expiry, 5-try cap, 60s resend cooldown) but purpose-separated
+# columns and hash input, so a signup code can never reset a password
+# and a reset code can never verify an account.
+RESET_CODE_TTL_MINUTES = 15
+RESET_MAX_ATTEMPTS = 5
+RESET_RESEND_COOLDOWN_SECONDS = 60
+
 # Precomputed bcrypt hash for timing-equalised unknown-email logins.
 _DUMMY_PASSWORD_HASH = hash_password("timing-equalisation-dummy-password")
 
@@ -95,6 +104,9 @@ _REGISTER_MESSAGE = ("If this email can be registered, a 6-digit verification "
                      "creating your account.")
 _RESEND_MESSAGE = ("If an unverified account exists for this email, a new "
                    "verification code has been sent to it.")
+_FORGOT_MESSAGE = ("If an account exists for this email, a 6-digit "
+                   "password reset code has been sent to it. Enter the "
+                   "code to choose a new password.")
 
 
 def _set_tenant_context(db: Session, tenant_id: str) -> None:
@@ -152,6 +164,53 @@ def _send_verification_email(email: str, code: str) -> None:
         email, "Your GU ThesisTrack verification code", body)
     if record.status != "sent":
         logger.error("Verification email to %s NOT sent: %s", email, record.detail)
+
+
+def _hash_reset_code(user_id: str, code: str) -> str:
+    """SHA-256 of "reset:<user_id>:<code>" — purpose-separated from the
+    signup verification hash; the code itself is never stored."""
+    return hashlib.sha256(f"reset:{user_id}:{code}".encode()).hexdigest()
+
+
+def _issue_reset_code(db: Session, user: models.User, now: datetime) -> str:
+    """Generate a fresh 6-digit reset code, store only its hash, return
+    the code (for the email — never logged or returned by the API).
+    Attempts are NOT reset on re-issue within 24h (same rule as signup
+    verification, audit H7): the 5-try cap must not be renewable by
+    requesting fresh codes."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    user.reset_code_hash = _hash_reset_code(user.id, code)
+    user.reset_expires_at = now + timedelta(minutes=RESET_CODE_TTL_MINUTES)
+    last = _aware(user.reset_last_sent_at)
+    if last is None or (now - last).total_seconds() >= 24 * 3600:
+        user.reset_attempts = 0
+    user.reset_last_sent_at = now
+    db.add(user)
+    return code
+
+
+def _send_reset_email(email: str, code: str) -> None:
+    """Really send the reset code via Resend (transactional — NOT gated
+    by NOTIFICATION_MODE). Failures are logged server-side; the API
+    response stays success-shaped either way (no enumeration), and a
+    send is never claimed in the logs when it did not happen."""
+    from ..services.notifications import NotificationService
+
+    body = (
+        "Assalam-o-Alaikum,\n\n"
+        "Your GU ThesisTrack password reset code is:\n\n"
+        f"    {code}\n\n"
+        f"This code expires in {RESET_CODE_TTL_MINUTES} minutes. "
+        "Enter it on the password reset screen to choose a new password.\n\n"
+        "If you did not request a password reset, you can ignore this "
+        "email — your password will not change.\n\n"
+        "GU ThesisTrack — Research Lifecycle & Thesis Governance\n"
+        "Prototype — Proposed for Ghazi University"
+    )
+    record = NotificationService().send_transactional_email(
+        email, "Your GU ThesisTrack password reset code", body)
+    if record.status != "sent":
+        logger.error("Password reset email to %s NOT sent: %s", email, record.detail)
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -409,6 +468,107 @@ def resend_verification(request: Request, body: schemas.ResendVerificationReques
             db.commit()
             _send_verification_email(email, code)
     return schemas.MessageResponse(message=_RESEND_MESSAGE, email=email)
+
+
+@router.post("/forgot-password", response_model=schemas.MessageResponse)
+@limiter.limit("5/minute")
+def forgot_password(request: Request, body: schemas.ForgotPasswordRequest,
+                    db: Session = Depends(get_db)):
+    """Request a password-reset code by email. Always the same
+    success-shaped response (no account enumeration): a code is only
+    issued when the account exists, is active and verified, the 60s
+    cooldown has passed, and the 5-try cap has not been exhausted."""
+    now = datetime.now(timezone.utc)
+    email = body.email.strip().lower()
+    user = db.query(models.User).filter(
+        models.User.email == email, models.User.deleted_at.is_(None)).first()
+    if user is not None:
+        _set_tenant_context(db, user.tenant_id)
+        eligible = bool(user.is_active and user.is_verified)
+        last_sent = _aware(user.reset_last_sent_at)
+        cooldown_ok = (last_sent is None or (now - last_sent).total_seconds()
+                       >= RESET_RESEND_COOLDOWN_SECONDS)
+        # Attempt cap exhausted within 24h: do not email a code that
+        # can never succeed (attempts only reset after 24h, see
+        # _issue_reset_code).
+        cap_exhausted = (
+            (user.reset_attempts or 0) >= RESET_MAX_ATTEMPTS
+            and last_sent is not None
+            and (now - last_sent).total_seconds() < 24 * 3600)
+        issued = False
+        code = None
+        if eligible and cooldown_ok and not cap_exhausted:
+            code = _issue_reset_code(db, user, now)
+            issued = True
+        write_audit(db, tenant_id=user.tenant_id,
+                    action="auth.password_reset_requested",
+                    resource_type="user", resource_id=user.id, actor=user,
+                    details=("Password reset code issued" if issued
+                             else "Password reset requested; no code issued "
+                                  "(ineligible, cooldown, or attempt cap)"),
+                    ip_address=_client_ip(request))
+        db.commit()
+        if issued and code is not None:
+            _send_reset_email(email, code)
+    return schemas.MessageResponse(message=_FORGOT_MESSAGE, email=email)
+
+
+@router.post("/reset-password", response_model=schemas.MessageResponse)
+@limiter.limit("10/minute")
+def reset_password(request: Request, body: schemas.ResetPasswordRequest,
+                   db: Session = Depends(get_db)):
+    """Set a new password with the emailed 6-digit code. Generic errors
+    only (unknown / unverified / disabled account, wrong, expired or
+    exhausted code all look identical). On success every refresh token
+    is revoked and login lockout counters are cleared."""
+    now = datetime.now(timezone.utc)
+    email = body.email.strip().lower()
+    user = db.query(models.User).filter(
+        models.User.email == email, models.User.deleted_at.is_(None)).first()
+    invalid = HTTPException(
+        status_code=400,
+        detail={"code": "invalid_or_expired_code",
+                "message": "That code is invalid or expired. "
+                           "Request a new code and try again."})
+    if user is None or not user.is_active or not user.is_verified:
+        raise invalid
+    _set_tenant_context(db, user.tenant_id)
+    expires = _aware(user.reset_expires_at)
+    if (not user.reset_code_hash or expires is None or expires < now
+            or (user.reset_attempts or 0) >= RESET_MAX_ATTEMPTS):
+        raise invalid
+    expected = _hash_reset_code(user.id, body.code)
+    if not hmac.compare_digest(expected, user.reset_code_hash):
+        user.reset_attempts = (user.reset_attempts or 0) + 1
+        if user.reset_attempts >= RESET_MAX_ATTEMPTS:
+            # Too many wrong tries — the code is dead.
+            user.reset_code_hash = None
+            user.reset_expires_at = None
+        db.add(user)
+        write_audit(db, tenant_id=user.tenant_id,
+                    action="auth.password_reset_failed",
+                    resource_type="user", resource_id=user.id, actor=user,
+                    details="Password reset attempted with an invalid code",
+                    ip_address=_client_ip(request))
+        db.commit()
+        raise invalid
+    user.password_hash = hash_password(body.new_password)
+    user.reset_code_hash = None
+    user.reset_expires_at = None
+    user.reset_attempts = 0
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    db.add(user)
+    revoke_all_refresh_tokens(db, user.id)
+    write_audit(db, tenant_id=user.tenant_id,
+                action="auth.password_reset_completed",
+                resource_type="user", resource_id=user.id, actor=user,
+                details="Password reset by email code; all sessions revoked",
+                ip_address=_client_ip(request))
+    db.commit()
+    return schemas.MessageResponse(
+        message="Password reset. You can now sign in with your new password.",
+        email=email)
 
 
 @router.post("/login", response_model=schemas.TokenResponse)

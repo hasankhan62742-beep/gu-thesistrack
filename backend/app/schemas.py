@@ -89,6 +89,42 @@ class MessageResponse(BaseModel):
     email: str
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class ResetPasswordRequest(BaseModel):
+    """Password reset by emailed 6-digit code. The new password must
+    satisfy the same strong-password policy as signup/change-password."""
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6)
+    new_password: str
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("code")
+    @classmethod
+    def _digits_only(cls, v: str) -> str:
+        v = v.strip()
+        if not v.isdigit():
+            raise ValueError("Reset code must be 6 digits.")
+        return v
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong_new_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 

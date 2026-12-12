@@ -118,6 +118,14 @@ class User(Base, _TenantMixin):
     verification_expires_at = Column(DateTime(timezone=True), nullable=True)
     verification_attempts = Column(Integer, default=0, server_default="0", nullable=False)
     verification_last_sent_at = Column(DateTime(timezone=True), nullable=True)
+    # --- Password reset by email code (migration 0011) ---
+    # Purpose-separated from the signup verification columns above:
+    # SHA-256 hex of "reset:<user_id>:<6-digit code>"; the code itself
+    # is only ever emailed, never stored. Cleared on successful reset.
+    reset_code_hash = Column(String(255), nullable=True)
+    reset_expires_at = Column(DateTime(timezone=True), nullable=True)
+    reset_attempts = Column(Integer, default=0, server_default="0", nullable=False)
+    reset_last_sent_at = Column(DateTime(timezone=True), nullable=True)
     roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan",
                          foreign_keys="UserRole.user_id")
 
@@ -379,7 +387,7 @@ class ThesisDocument(Base, _TenantMixin):
     mime_type = Column(String(100), nullable=False)
     file_size_bytes = Column(Integer, nullable=False)
     storage_key = Column(String(500), nullable=False)  # private bucket key, never a public URL
-    storage_bucket = Column(String(100), default="private-theses")
+    storage_bucket = Column(String(100), default="thesistrack-docs")
     status = Column(String(30), default="uploaded")
     uploaded_by = Column(String(36), ForeignKey("users.id"), nullable=False)
     uploaded_at = Column(DateTime(timezone=True), default=_now, nullable=False)
@@ -809,7 +817,7 @@ class UploadSession(Base, _TenantMixin):
     # created | uploaded | verified | failed | expired | aborted
     status = Column(String(30), default="created", nullable=False, index=True)
     storage_key = Column(String(500), nullable=False)
-    storage_bucket = Column(String(100), default="private-theses")
+    storage_bucket = Column(String(100), default="thesistrack-docs")
     # Measured by the server from the bytes it received / re-read.
     received_size_bytes = Column(Integer)
     received_sha256 = Column(String(64))

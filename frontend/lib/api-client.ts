@@ -238,6 +238,21 @@ export const api = {
       body: JSON.stringify({ email }),
     });
   },
+  /** Request a password-reset code by email. The response is the same
+   *  whether or not the account exists (no enumeration). */
+  forgotPassword(email: string): Promise<MessageResponse> {
+    return request<MessageResponse>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
+  /** Set a new password with the emailed 6-digit reset code. */
+  resetPassword(email: string, code: string, newPassword: string): Promise<MessageResponse> {
+    return request<MessageResponse>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ email, code, new_password: newPassword }),
+    });
+  },
   /** Complete an MFA-challenged login with the 6-digit authenticator code. */
   async verifyMfa(mfaToken: string, totpCode: string): Promise<TokenResponse> {
     const token = await request<TokenResponse>("/auth/mfa/verify", { method: "POST", body: JSON.stringify({ mfa_token: mfaToken, totp_code: totpCode }) });
@@ -365,6 +380,10 @@ export const api = {
   createTicket(subject: string, description: string, caseId?: string): Promise<TicketOut> {
     return request<TicketOut>("/support-tickets", { method: "POST", body: JSON.stringify({ subject, description, case_id: caseId ?? null, priority: "normal" }) });
   },
+  /** Whether private document storage is configured on the server. */
+  storageStatus(): Promise<{ configured: boolean; bucket: string | null }> {
+    return request<{ configured: boolean; bucket: string | null }>("/documents/storage-status");
+  },
   listDocuments(caseId?: string): Promise<DocumentOut[]> {
     return request<DocumentOut[]>(caseId ? `/documents?case_id=${caseId}` : "/documents");
   },
@@ -437,11 +456,14 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "auth", method: "POST", path: "/api/v1/auth/register", description: "Self-signup (student role only); emails a 6-digit verification code. Account cannot log in until verified." },
   { group: "auth", method: "POST", path: "/api/v1/auth/verify-email", description: "Confirm the emailed 6-digit verification code (15-min expiry, max 5 tries)." },
   { group: "auth", method: "POST", path: "/api/v1/auth/resend-verification", description: "Re-issue a verification code by email (60s cooldown, no account enumeration)." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/forgot-password", description: "Request a 6-digit password-reset code by email (60s cooldown, no account enumeration)." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/reset-password", description: "Set a new password with the emailed reset code (15-min expiry, max 5 tries; all sessions revoked)." },
   { group: "auth", method: "GET", path: "/api/v1/auth/me", description: "Current user profile and roles." },
   { group: "research-cases", method: "GET", path: "/api/v1/research-cases", description: "List research cases (paginated, role- and tenant-scoped)." },
   { group: "research-cases", method: "GET", path: "/api/v1/research-cases/{case_id}/capabilities", description: "Per-record capabilities: allowedActions + blockedActions with reasons for this case and caller." },
   { group: "basr", method: "GET", path: "/api/v1/basr/decisions/{decision_id}", description: "One BASR decision, with its capability response embedded." },
   { group: "basr", method: "GET", path: "/api/v1/basr/decisions/{decision_id}/capabilities", description: "Per-record capabilities for one BASR decision." },
+  { group: "documents", method: "GET", path: "/api/v1/documents/storage-status", description: "Whether private document storage is configured on the server (boolean + bucket name only, never credentials)." },
   { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions", description: "Staged upload step 1: create an upload session with declared size / SHA-256 / MIME (no document record yet)." },
   { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions/{id}/upload", description: "Staged upload step 2: upload the bytes into the session's storage key." },
   { group: "documents", method: "POST", path: "/api/v1/documents/upload-sessions/{id}/verify", description: "Staged upload step 3: server re-reads the stored bytes and verifies size / checksum / type / ZIP safety before creating the document record." },

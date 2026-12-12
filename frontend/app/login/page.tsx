@@ -17,9 +17,7 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [picked, setPicked] = useState("");
   const [loading, setLoading] = useState(false);
-  const [forgot, setForgot] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState("");
-  const [forgotMsg, setForgotMsg] = useState("");
+  const [resetNotice, setResetNotice] = useState(false);
   // Live-mode MFA step: set when the backend challenges the login for a
   // second factor (admin / BASR / ORIC roles with TOTP enrolled).
   const [mfaToken, setMfaToken] = useState<string | null>(null);
@@ -35,8 +33,12 @@ export default function LoginPage() {
 
   useEffect(() => {
     // Arriving from /register after a successful verification.
-    if (new URLSearchParams(window.location.search).get("verified") === "1") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("verified") === "1") {
       setVerifiedNotice(true);
+    }
+    if (params.get("reset") === "1") {
+      setResetNotice(true);
     }
   }, []);
 
@@ -95,13 +97,6 @@ export default function LoginPage() {
     }
   };
 
-  const forgotSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!forgotEmail.includes("@")) { setForgotMsg("Enter a valid email address."); return; }
-    if (isLiveBackend) { setForgotMsg("Password reset is not available in this build yet — contact your university admin to reset your password. No reset link was sent."); return; }
-    setForgotMsg("Demo only: password reset is not available in this build — email is NOT configured and no reset link was sent. All demo accounts use the password demo123.");
-  };
-
   // Unverified self-signup account: resend the code, then go to code entry.
   const goVerify = async () => {
     setLoading(true);
@@ -133,7 +128,7 @@ export default function LoginPage() {
               <span><strong>DEMO AUTH — not real authentication.</strong> Pick any demo account below; the password for every demo account is <code className="font-mono font-bold">demo123</code>.</span>
             </div>
           )}
-          {!forgot ? (
+          {(
             mfaToken ? (
             <form onSubmit={mfaSubmit} className="space-y-4">
               <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
@@ -165,6 +160,7 @@ export default function LoginPage() {
                 </div>
               </Field>
               {verifiedNotice ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Email verified — you can now sign in.</p> : null}
+              {resetNotice ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Password reset — sign in with your new password.</p> : null}
               {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
               {emailNotVerified ? (
                 <Btn type="button" variant="secondary" className="w-full justify-center" disabled={loading} onClick={goVerify}>
@@ -176,7 +172,7 @@ export default function LoginPage() {
                 {loading ? "Signing in…" : isDemoMode ? "Sign in (demo)" : "Sign in"}
               </Btn>
               <p className="text-center text-sm">
-                <button type="button" onClick={() => setForgot(true)} className="font-medium text-emerald-700 hover:underline">Forgot password?</button>
+                <Link href="/forgot-password" className="font-medium text-emerald-700 hover:underline">Forgot password?</Link>
               </p>
               {isLiveBackend ? (
                 <p className="text-center text-sm text-muted">
@@ -185,16 +181,6 @@ export default function LoginPage() {
               ) : null}
             </form>
             )
-          ) : (
-            <form onSubmit={forgotSubmit} className="space-y-4">
-              <p className="text-sm text-muted">{isLiveBackend ? "Password reset is not available in this build — contact your university admin to reset your password." : "Password reset is not available in this demo — email is NOT configured. Enter your email to see the demo notice."}</p>
-              <Field label="Email">
-                <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" />
-              </Field>
-              {forgotMsg ? <p role="alert" className="rounded-lg bg-[#FDF1E4] px-3 py-2 text-sm text-[#A34E08]">{forgotMsg}</p> : null}
-              <Btn type="submit" className="w-full justify-center">{isLiveBackend ? "Request reset" : "Request reset (demo)"}</Btn>
-              <p className="text-center text-sm"><button type="button" onClick={() => { setForgot(false); setForgotMsg(""); }} className="font-medium text-emerald-700 hover:underline">Back to sign in</button></p>
-            </form>
           )}
           <p className="mt-3 text-center text-xs text-muted">
             <Link href="/" className="text-emerald-700 hover:underline">Back to landing</Link>{isLiveBackend ? <> · <Link href="/register" className="text-emerald-700 hover:underline">Create account</Link></> : " · No real accounts exist in this demo."}

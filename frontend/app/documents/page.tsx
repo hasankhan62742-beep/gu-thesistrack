@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
 import { api, isLiveBackend } from "@/lib/api-client";
@@ -30,6 +30,16 @@ export default function DocumentsPage() {
   const [msg, setMsg] = useState("");
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
+  const [storageConfigured, setStorageConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    let cancelled = false;
+    api.storageStatus()
+      .then((s) => { if (!cancelled) setStorageConfigured(s.configured); })
+      .catch(() => { if (!cancelled) setStorageConfigured(null); });
+    return () => { cancelled = true; };
+  }, []);
   const maxMb = isLiveBackend ? MAX_MB_LIVE : MAX_MB_DEMO;
 
   const docs = store.documents.filter((d) => (filter === "all" || d.status === filter) && cases.some((c) => c.id === d.caseId));
@@ -82,7 +92,11 @@ export default function DocumentsPage() {
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Document Center</h1>
-      <p className="mt-1 text-sm text-muted">{isLiveBackend ? "Uploads are content-verified server-side (PDF / DOCX only, 25 MB limit). Private file storage is not configured yet in this pilot, so uploads will be refused until it is. Downloads use short-lived signed URLs only." : "Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode."}</p>
+      <p className="mt-1 text-sm text-muted">{isLiveBackend
+        ? storageConfigured === false
+          ? "Uploads are content-verified server-side (PDF / DOCX only, 25 MB limit). Private file storage is not configured yet in this pilot, so uploads will be refused until it is. Downloads use short-lived signed URLs only."
+          : "Uploads are content-verified server-side (PDF / DOCX only, 25 MB limit) and kept in private storage. Downloads use short-lived signed URLs only — there are no public links."
+        : "Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode."}</p>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>
