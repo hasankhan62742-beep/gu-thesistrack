@@ -8,7 +8,7 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen bg-paper">
       <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-        DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. No real student records. WhatsApp / Email / Turnitin NOT configured.
+        PILOT — live database, real login. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured.
       </div>
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
         <div className="flex items-center gap-3">
@@ -28,7 +28,7 @@ export default function LandingPage() {
       <main className="mx-auto max-w-6xl px-4 pb-16">
         <section className="rounded-2xl bg-navy-900 px-6 py-14 text-white md:px-12">
           <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-gold-light">
-            <GraduationCap className="h-4 w-4" /> Prototype — Proposed for Ghazi University · Demo build · fictional data only
+            <GraduationCap className="h-4 w-4" /> Prototype — Proposed for Ghazi University · Pilot build · live database
           </p>
           <h1 className="mt-5 max-w-3xl font-serif text-4xl font-bold leading-tight md:text-5xl">
             From Research Proposal to Degree — Every Stage, Accountable and Traceable

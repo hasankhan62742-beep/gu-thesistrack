@@ -11,7 +11,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "sw
 
 export const metadata: Metadata = {
   title: "GU ThesisTrack — Research Lifecycle & Thesis Governance",
-  description: "Prototype — Proposed for Ghazi University. Postgraduate thesis lifecycle and governance. Demo build with fictional data — demo auth only.",
+  description: "Prototype — Proposed for Ghazi University. Postgraduate thesis lifecycle and governance. Pilot build with live database.",
   icons: { icon: "/gu-logo.png" },
 };
 
