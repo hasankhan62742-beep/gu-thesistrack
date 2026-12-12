@@ -364,6 +364,8 @@ class SynopsisSubmission(Base, _TenantMixin):
     submitted_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     reviewed_by = Column(String(36), ForeignKey("users.id"))
     review_comment = Column(Text)
+    # Review timestamp (migration 0012).
+    reviewed_at = Column(DateTime(timezone=True))
 
 
 class ThesisSubmission(Base, _TenantMixin):
@@ -376,6 +378,11 @@ class ThesisSubmission(Base, _TenantMixin):
     status = Column(String(30), default="submitted")
     receipt_hash = Column(String(128))  # sha256 of submitted file, tamper-proof receipt
     submitted_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    # Supervisor/coordinator review (migration 0012): status moves
+    # submitted -> accepted | returned; resubmission is a new version.
+    reviewed_by = Column(String(36), ForeignKey("users.id"))
+    review_comment = Column(Text)
+    reviewed_at = Column(DateTime(timezone=True))
 
 
 class ThesisDocument(Base, _TenantMixin):
@@ -620,9 +627,16 @@ class EvaluationReport(Base, _TenantMixin):
     assignment_id = Column(String(36), ForeignKey("examiner_assignments.id"), nullable=False, index=True)
     case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False)
     document_id = Column(String(36), ForeignKey("thesis_documents.id"))
-    recommendation = Column(String(50))  # accept, minor_corrections, major_corrections, reject, resubmit
+    recommendation = Column(String(50))  # accept, minor_corrections, major_corrections, reject
     submitted_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     comments = Column(Text)
+    # Lifecycle (migration 0012): draft -> submitted (locked; a
+    # coordinator may reopen with a reason). The student sees the
+    # outcome only after a coordinator releases it (released_at set);
+    # examiner identity is never shown to the student.
+    status = Column(String(30), default="draft", server_default="draft", nullable=False)
+    released_at = Column(DateTime(timezone=True))
+    released_by = Column(String(36), ForeignKey("users.id"))
 
 
 class VivaSchedule(Base, _TenantMixin):
@@ -641,8 +655,9 @@ class VivaResult(Base, _TenantMixin):
     id = Column(String(36), primary_key=True, default=_uuid)
     viva_id = Column(String(36), ForeignKey("viva_schedules.id"), nullable=False)
     case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
-    outcome = Column(String(50), nullable=False)  # pass, pass_with_corrections, major_corrections, fail, deferred
+    outcome = Column(String(50), nullable=False)  # pass, pass_with_corrections, re_viva, fail
     corrections_required = Column(Text)
+    remarks = Column(Text)  # migration 0012
     decided_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     recorded_by = Column(String(36), ForeignKey("users.id"), nullable=False)
 
@@ -708,6 +723,16 @@ class SupportTicket(Base, _TenantMixin):
     priority = Column(String(20), default="normal")
     assigned_to = Column(String(36), ForeignKey("users.id"))
     __table_args__ = (UniqueConstraint("tenant_id", "ticket_ref", name="uq_ticket_tenant_ref"),)
+
+
+class TicketReply(Base, _TenantMixin):
+    """Support-ticket conversation reply (migration 0012)."""
+    __tablename__ = "ticket_replies"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    ticket_id = Column(String(36), ForeignKey("support_tickets.id"),
+                       nullable=False, index=True)
+    author_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    body = Column(Text, nullable=False)
 
 
 class AuditLog(Base):
@@ -827,3 +852,23 @@ class UploadSession(Base, _TenantMixin):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_by = Column(String(36), ForeignKey("users.id"), nullable=False)
     verified_at = Column(DateTime(timezone=True))
+
+
+class RecordSeal(Base, _TenantMixin):
+    """HMAC tamper-evidence seal for a BASR decision / viva result
+    (migration 0012). NOT a legal signature: it proves the record has
+    not changed since it was sealed, nothing more. Seals form a
+    per-case hash chain (prev_seal = previous seal on the case). The
+    row is only created when SEAL_HMAC_KEY is configured server-side;
+    absence of a row is reported honestly as "seal not configured /
+    not sealed", never faked."""
+    __tablename__ = "record_seals"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
+    record_type = Column(String(30), nullable=False)  # basr_decision | viva_result
+    record_id = Column(String(36), nullable=False, index=True)
+    seal = Column(String(128), nullable=False)  # hex HMAC-SHA256
+    prev_seal = Column(String(128))
+    sealed_by = Column(String(36), ForeignKey("users.id"))
+    __table_args__ = (UniqueConstraint("tenant_id", "record_type", "record_id",
+                                       name="uq_seal_tenant_record"),)

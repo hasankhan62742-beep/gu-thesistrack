@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { isLiveBackend } from "@/lib/api-client";
+import { BasrMeetingsLive } from "@/components/LiveWorkspaces";
 import { useStore } from "@/lib/store";
 import { BASR_MEETING } from "@/lib/seed";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, LiveEmpty } from "@/components/ui";
@@ -37,8 +38,7 @@ export default function BasrMeetingsPage() {
   if (isLiveBackend) {
     return (
       <Shell>
-        <h1 className="text-[28px] leading-tight font-bold text-navy-900">BASR Meetings</h1>
-        <div className="mt-5"><LiveEmpty title="No records yet" sub="BASR meetings will appear here once they are scheduled in the live system." /></div>
+        <BasrMeetingsLive />
       </Shell>
     );
   }

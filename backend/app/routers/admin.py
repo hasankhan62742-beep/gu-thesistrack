@@ -289,3 +289,123 @@ def list_integrations(db: Session = Depends(get_db),
     rows = db.query(models.IntegrationSetting).filter(models.IntegrationSetting.tenant_id == user.tenant_id).all()
     return [{"provider": r.provider, "is_configured": r.is_configured, "is_enabled": r.is_enabled,
              "last_test_status": r.last_test_status} for r in rows]
+
+
+# --- policy documents (real records; toggle/version are persisted) ----------
+def _policy_out(r: models.PolicyDocument) -> schemas.PolicyDocumentOut:
+    return schemas.PolicyDocumentOut(
+        id=r.id, title=r.title, ref_no=r.ref_no, issued_date=r.issued_date,
+        is_approved=bool(r.is_approved), approved_by=r.approved_by,
+        version=r.version or 1)
+
+
+@router.get("/policies", response_model=list[schemas.PolicyDocumentOut])
+def list_policies(db: Session = Depends(get_db),
+                  user: CurrentUser = Depends(require_roles(
+                      "university_admin", "super_admin", "basr_director",
+                      "coordinator"))):
+    rows = (db.query(models.PolicyDocument)
+            .filter(models.PolicyDocument.tenant_id == user.tenant_id,
+                    models.PolicyDocument.deleted_at.is_(None))
+            .order_by(models.PolicyDocument.created_at.desc()).all())
+    return [_policy_out(r) for r in rows]
+
+
+@router.post("/policies", response_model=schemas.PolicyDocumentOut,
+             status_code=201)
+def create_policy(body: schemas.PolicyDocumentCreate,
+                  db: Session = Depends(get_db),
+                  user: CurrentUser = Depends(require_roles(
+                      "university_admin", "super_admin"))):
+    r = models.PolicyDocument(
+        tenant_id=user.tenant_id, title=body.title.strip(),
+        ref_no=(body.ref_no or "").strip() or None,
+        issued_date=body.issued_date, is_approved=False, version=1)
+    db.add(r)
+    db.flush()
+    write_audit(db, tenant_id=user.tenant_id, actor=user,
+                action="policy.created", resource_type="policy_document",
+                resource_id=r.id,
+                details=f"Policy '{r.title}' created by {user.email}")
+    db.commit()
+    db.refresh(r)
+    return _policy_out(r)
+
+
+@router.patch("/policies/{policy_id}", response_model=schemas.PolicyDocumentOut)
+def update_policy(policy_id: str, body: schemas.PolicyDocumentUpdate,
+                  db: Session = Depends(get_db),
+                  user: CurrentUser = Depends(require_roles(
+                      "university_admin", "super_admin"))):
+    r = db.query(models.PolicyDocument).filter(
+        models.PolicyDocument.id == policy_id).first()
+    if not r:
+        raise HTTPException(404, "Policy document not found")
+    assert_same_tenant(user, r.tenant_id)
+    changes = []
+    if body.is_approved is not None and bool(r.is_approved) != body.is_approved:
+        r.is_approved = body.is_approved
+        r.approved_by = user.email if body.is_approved else None
+        changes.append("approved" if body.is_approved else "unapproved")
+    if body.bump_version:
+        r.version = (r.version or 1) + 1
+        changes.append(f"version {r.version}")
+    if changes:
+        write_audit(db, tenant_id=user.tenant_id, actor=user,
+                    action="policy.updated", resource_type="policy_document",
+                    resource_id=r.id,
+                    details=f"Policy '{r.title}' {', '.join(changes)} by {user.email}")
+    db.commit()
+    db.refresh(r)
+    return _policy_out(r)
+
+
+# --- escalation thresholds (persisted per tenant) -----------------------------
+_ESCALATION_KEYS = {
+    "supervisor_review_days": 14, "basr_queue_days": 21,
+    "viva_scheduling_days": 21, "deadline_warning_days": 3,
+}
+
+
+@router.get("/escalation")
+def get_escalation(db: Session = Depends(get_db),
+                   user: CurrentUser = Depends(require_roles(
+                       "university_admin", "super_admin", "coordinator",
+                       "basr_director"))):
+    rows = {s.key: s.value for s in db.query(models.SystemSetting).filter(
+        models.SystemSetting.tenant_id == user.tenant_id,
+        models.SystemSetting.key.like("escalation_%")).all()}
+    return {k: int(rows.get(f"escalation_{k}") or default)
+            for k, default in _ESCALATION_KEYS.items()}
+
+
+@router.patch("/escalation")
+def update_escalation(body: dict, db: Session = Depends(get_db),
+                      user: CurrentUser = Depends(require_roles(
+                          "university_admin", "super_admin"))):
+    changed = []
+    for key in _ESCALATION_KEYS:
+        if key not in body:
+            continue
+        try:
+            value = int(body[key])
+        except (TypeError, ValueError):
+            raise HTTPException(422, f"{key} must be a whole number of days")
+        if value < 1 or value > 365:
+            raise HTTPException(422, f"{key} must be between 1 and 365 days")
+        setting_key = f"escalation_{key}"
+        row = db.query(models.SystemSetting).filter(
+            models.SystemSetting.tenant_id == user.tenant_id,
+            models.SystemSetting.key == setting_key).first()
+        if row is None:
+            row = models.SystemSetting(tenant_id=user.tenant_id, key=setting_key)
+            db.add(row)
+        row.value = str(value)
+        changed.append(f"{key}={value}")
+    if changed:
+        write_audit(db, tenant_id=user.tenant_id, actor=user,
+                    action="admin.escalation_updated",
+                    resource_type="system_setting", resource_id="escalation",
+                    details=f"Escalation thresholds updated ({', '.join(changed)}) by {user.email}")
+    db.commit()
+    return get_escalation(db, user)

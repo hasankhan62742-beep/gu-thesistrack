@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
-import { useStore } from "@/lib/store";
+import { useStore, visibleCases } from "@/lib/store";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { runComplianceCheck, FLAWED_SAMPLE, CORRECTED_SAMPLE, type ComplianceReport } from "@/lib/compliance";
 import { POLICY_DOC } from "@/lib/catalog";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
@@ -32,9 +33,37 @@ export default function CompliancePage() {
   const [meta, setMeta] = useState({ hasToc: false, hasChapters: false, hasPageNumbers: false, hasDeclarations: false, hasAnnexures: false, fileFormat: "" });
   const [useMeta, setUseMeta] = useState(false);
   const [msg, setMsg] = useState("");
+  const cases = visibleCases(store);
+  const roles = store.user?.roles ?? [store.user?.role ?? ""];
+  const isAdmin = roles.some((r) => ["university_admin", "super_admin"].includes(r));
+  const [liveRules, setLiveRules] = useState<{ rule_id: string; description: string; version: number; source_ref: string; is_active: boolean }[] | null>(null);
+  const [caseIdRaw, setCaseId] = useState("");
+  const caseId = caseIdRaw || cases[0]?.id || "";
+  const [busy, setBusy] = useState(false);
 
-  const run = () => {
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    api.listComplianceRules().then(setLiveRules).catch(() => setLiveRules(null));
+  }, []);
+
+  const run = async () => {
     if (!text.trim()) { setMsg("Paste text or load a sample first."); return; }
+    if (isLiveBackend) {
+      if (!caseId) { setMsg("Choose a case first — the live checker records against a real case."); return; }
+      setBusy(true);
+      try {
+        const rep = await api.runCompliance(caseId, text,
+          useMeta ? { has_toc: meta.hasToc, has_chapters: meta.hasChapters, has_page_numbers: meta.hasPageNumbers, has_declarations: meta.hasDeclarations, has_annexures: meta.hasAnnexures, file_format: meta.fileFormat || undefined } : undefined);
+        setReport({
+          results: rep.results.map((r) => ({ ruleId: r.rule_id, description: r.rule_description, result: r.result, evidence: r.evidence, explanation: r.explanation, recommendation: r.recommendation, version: r.rule_version })),
+          scorePercent: rep.score_percent, passed: rep.passed, failed: rep.failed,
+          warnings: rep.warnings, notConfigured: rep.not_configured, scoreNote: rep.score_note,
+        } as ComplianceReport);
+        setVerified(false); setMsg("");
+      } catch (e) { setMsg(e instanceof Error ? e.message : "Compliance check failed."); }
+      finally { setBusy(false); }
+      return;
+    }
     const rep = runComplianceCheck(text, store.rules.map((r) => ({ code: r.code, version: r.version, isActive: r.isActive, isApproved: r.isApproved })),
       useMeta ? { ...meta, fileFormat: meta.fileFormat || undefined } : null);
     setReport(rep);
@@ -64,15 +93,24 @@ export default function CompliancePage() {
       {msg ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}</p> : null}
 
       <Card className="mt-5">
-        <CardHeader title="Rules (configurable)" sub="Toggle active state here; full editing lives in Administration → Policy Manager" />
+        <CardHeader title="Rules (configurable)" sub={isLiveBackend ? (isAdmin ? "Admins may activate/deactivate a rule — the change is saved and audit-logged" : "Rule activation is controlled by the university admin") : "Toggle active state here; full editing lives in Administration → Policy Manager"} />
         <ul className="grid gap-x-6 px-5 py-2 md:grid-cols-2">
-          {store.rules.map((r) => (
+          {(isLiveBackend && liveRules ? liveRules.map((r) => ({ code: r.rule_id, description: r.description, version: r.version, sourceRef: r.source_ref, approvedBy: "BASR", isActive: r.is_active })) : store.rules).map((r) => (
             <li key={r.code} className="flex items-center justify-between gap-3 border-b border-line py-3 last:border-0">
               <div>
                 <p className="text-sm font-medium text-navy-900">{r.code} <span className="font-normal text-muted">— {r.description}</span></p>
                 <p className="text-xs text-muted">v{r.version} · Source {r.sourceRef} · Approved by {r.approvedBy}</p>
               </div>
-              <button onClick={() => store.updateRule(r.code, { isActive: !r.isActive })}
+              <button disabled={isLiveBackend && !isAdmin} title={isLiveBackend && !isAdmin ? "Only the university admin can change rule activation" : undefined}
+                onClick={async () => {
+                  if (isLiveBackend) {
+                    try {
+                      await api.toggleComplianceRule(r.code, !r.isActive);
+                      setLiveRules(await api.listComplianceRules());
+                      setMsg(`Rule ${r.code} ${!r.isActive ? "activated" : "deactivated"} — saved and audit-logged.`);
+                    } catch (e) { setMsg(e instanceof Error ? e.message : "Could not change the rule."); }
+                  } else store.updateRule(r.code, { isActive: !r.isActive });
+                }}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition ${r.isActive ? "bg-emerald-700" : "bg-slate-300"}`} aria-label={`Toggle ${r.code}`}>
                 <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${r.isActive ? "left-[22px]" : "left-0.5"}`} />
               </button>
@@ -86,6 +124,14 @@ export default function CompliancePage() {
         <Card className="flex flex-col">
           <CardHeader title="Document" sub="Paste text, upload a .txt/.md file, or load a sample" />
           <div className="flex flex-1 flex-col space-y-4 px-5 py-4">
+            {isLiveBackend ? (
+              <Field label="Case (the check is recorded against this case)">
+                <select className={inputCls} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
+                  {cases.map((c) => <option key={c.id} value={c.id}>{c.caseRef} — {c.title}</option>)}
+                  {cases.length === 0 ? <option value="">No cases visible yet</option> : null}
+                </select>
+              </Field>
+            ) : null}
             <Field label="Draft text">
               <textarea className={`${inputCls} font-mono text-[13px]`} rows={16} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the synopsis / thesis text here…" />
             </Field>
@@ -119,7 +165,7 @@ export default function CompliancePage() {
                 </div>
               ) : null}
             </div>
-            <div><Btn onClick={run}><ShieldCheck className="h-4 w-4" /> Run compliance check</Btn></div>
+            <div><Btn onClick={run} disabled={busy}><ShieldCheck className="h-4 w-4" /> {busy ? "Checking…" : "Run compliance check"}</Btn></div>
           </div>
         </Card>
 
@@ -158,10 +204,18 @@ export default function CompliancePage() {
                   })}
                 </ul>
                 <label className="mt-4 flex items-start gap-2 rounded-lg border border-line bg-paper px-4 py-3 text-sm text-navy-900">
-                  <input type="checkbox" checked={verified} onChange={(e) => { setVerified(e.target.checked); if (e.target.checked) store.logAudit("compliance_human_verified", "A human verified the compliance check results (informational score acknowledged)."); }} className="mt-0.5 accent-emerald-700" />
+                  <input type="checkbox" checked={verified} onChange={async (e) => {
+                    const checked = e.target.checked;
+                    setVerified(checked);
+                    if (!checked) return;
+                    if (isLiveBackend) {
+                      try { await api.verifyCompliance(caseId); setMsg("Human verification recorded in the server audit log."); }
+                      catch (err) { setVerified(false); setMsg(err instanceof Error ? err.message : "Could not record verification."); }
+                    } else store.logAudit("compliance_human_verified", "A human verified the compliance check results (informational score acknowledged).");
+                  }} className="mt-0.5 accent-emerald-700" />
                   <span><strong>Human verification sign-off:</strong> I have reviewed these results and understand the score is informational only — it is not an official approval.</span>
                 </label>
-                {verified ? <p className="mt-2 text-sm text-success">Human verification recorded in the audit log.</p> : null}
+                {verified ? <p className="mt-2 text-sm text-success">Human verification recorded{isLiveBackend ? " in the server audit log" : " in the audit log"}.</p> : null}
               </>
             )}
           </div>

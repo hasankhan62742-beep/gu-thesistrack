@@ -320,3 +320,90 @@ def test_rls_static_coverage_of_every_tenant_table():
                   "supervision_meetings", "research_students", "notifications"):
         assert table in sql
     assert re.search(r"research_cases.*student.*research_students", sql, re.S)
+
+
+def test_migration_0012_rls_hardening_and_app_role(pg_url):
+    """0012 on a real Postgres: reference tables get RLS (SELECT-only for
+    the app role), every public table ends RLS-enabled+forced, the
+    restricted thesistrack_app role exists with NOBYPASSRLS/NOSUPERUSER
+    and no write access to reference tables, and the unauthenticated
+    login bootstrap (users SELECT with no tenant context) still works
+    as that role while tenant data stays scoped."""
+    import sys
+    sys.path.insert(0, str(REPO / "backend"))
+    from app.database import Base
+    import app.models  # noqa: F401
+    import psycopg
+
+    engine = create_engine(pg_url)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    Base.metadata.create_all(engine)
+    raw = psycopg.connect(pg_url, autocommit=True)
+    try:
+        for name in ("0003_rls.sql", "0004_audit_append_only.sql",
+                     "0005_outbox.sql", "0006_upload_sessions.sql",
+                     "0007_email_verification.sql", "0008_user_profiles.sql",
+                     "0009_basr_workflow_wiring.sql", "0010_intake_records.sql",
+                     "0011_password_reset.sql",
+                     "0012_examination_seal_rls.sql"):
+            _apply_migration_file(raw, REPO / "db" / "migrations" / name)
+        # Idempotent: second run also succeeds.
+        _apply_migration_file(
+            raw, REPO / "db" / "migrations" / "0012_examination_seal_rls.sql")
+        # Every public table has RLS enabled + forced.
+        rows = raw.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
+            "AND (rowsecurity = false)").fetchall()
+        assert rows == [], f"tables without RLS: {rows}"
+        rows = raw.execute(
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n "
+            "ON n.oid = c.relnamespace WHERE n.nspname = 'public' "
+            "AND c.relkind = 'r' AND c.relforcerowsecurity = false").fetchall()
+        assert rows == [], f"tables without FORCE RLS: {rows}"
+        # Restricted role properties.
+        role = raw.execute(
+            "SELECT rolbypassrls, rolsuper, rolcanlogin FROM pg_roles "
+            "WHERE rolname = 'thesistrack_app'").fetchone()
+        assert role == (False, False, True), role
+        # Seed as owner, then set a password ONLY in this throwaway DB so
+        # the test can connect as the app role (the migration itself
+        # deliberately sets no password).
+        raw.execute("ALTER ROLE thesistrack_app PASSWORD 'test-only'")
+        raw.execute("GRANT CONNECT ON DATABASE postgres TO thesistrack_app")
+        with engine.begin() as conn:
+            _seed(conn)
+    finally:
+        raw.close()
+        engine.dispose()
+
+    app_url = pg_url.replace("postgresql://postgres:@",
+                             "postgresql://thesistrack_app:test-only@")
+    app_engine = create_engine(app_url)
+    try:
+        with app_engine.connect() as conn:
+            # Login bootstrap: no tenant context, users SELECT works.
+            emails = {r[0] for r in conn.execute(
+                text("SELECT email FROM users"))}
+            assert "stu1@gu.edu.pk" in emails
+            # Reference data readable, not writable.
+            assert conn.execute(text("SELECT count(*) FROM roles")).scalar() >= 1
+            conn.rollback()
+            with pytest.raises(Exception):
+                with conn.begin():
+                    conn.execute(text(
+                        "INSERT INTO roles (id, name, label) "
+                        "VALUES ('role-x', 'x', 'x')"))
+            # Tenant scoping binds for the app role.
+            with conn.begin():
+                _set_ctx(conn, "t-gu", "u-stu1", "student")
+                cases = {r[0] for r in conn.execute(
+                    text("SELECT id FROM research_cases"))}
+                assert cases == {"case-1"}, cases
+            # No DDL.
+            with pytest.raises(Exception):
+                with conn.begin():
+                    conn.execute(text("CREATE TABLE public.evil (id int)"))
+    finally:
+        app_engine.dispose()

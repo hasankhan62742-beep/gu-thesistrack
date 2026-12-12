@@ -45,7 +45,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/supervisor", label: "Supervisors", icon: GraduationCap, roles: ["super_admin", "university_admin", "dean", "hod", "coordinator", "supervisor", "co_supervisor"] },
       { href: "/departments", label: "Departments", icon: Building2, roles: STAFF },
       { href: "/proposals", label: "Proposals", icon: ClipboardList, roles: ["super_admin", "university_admin", "basr_director", "dean", "hod", "coordinator", "supervisor", "student"] },
-      { href: "/submissions", label: "Synopsis", icon: Send, roles: "all" },
       { href: "/submissions", label: "Thesis Submissions", icon: FileText, roles: "all" },
     ],
   },
@@ -65,16 +64,13 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/compliance", label: "AI Compliance", icon: ShieldCheck, roles: "all" },
       { href: "/integrity", label: "Citation Verification", icon: Fingerprint, roles: "all" },
       { href: "/progress", label: "Research Progress", icon: TrendingUp, roles: "all" },
-      { href: "/integrity", label: "Integrity Review", icon: Fingerprint, roles: STAFF },
     ],
   },
   {
     title: "Examination",
     items: [
       { href: "/examiner", label: "Examiner Management", icon: UserCheck, roles: EXAM },
-      { href: "/examiner", label: "External Evaluation", icon: UserCheck, roles: EXAM },
       { href: "/viva", label: "Viva Voce", icon: Mic, roles: EXAM },
-      { href: "/viva", label: "Corrections & Final Approval", icon: FileCheck2, roles: EXAM },
     ],
   },
   {
@@ -99,8 +95,8 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-function canSee(item: NavItem, role: RoleId): boolean {
-  return item.roles === "all" || item.roles.includes(role);
+function canSee(item: NavItem, roles: string[]): boolean {
+  return item.roles === "all" || item.roles.some((r) => roles.includes(r));
 }
 
 export default function Shell({ children }: { children: React.ReactNode }) {
@@ -155,10 +151,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     let acc = "";
     for (const p of parts) {
       acc += `/${p}`;
-      out.push({ label: p.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), href: acc });
+      const caseRef = store.cases.find((c) => c.id === p)?.caseRef;
+      out.push({ label: caseRef ?? p.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), href: acc });
     }
     return out;
-  }, [pathname]);
+  }, [pathname, store.cases]);
 
   if (!store.user) {
     return (
@@ -184,7 +181,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       </div>
       <nav className="flex-1 overflow-y-auto overscroll-contain px-3 pb-4 [-webkit-overflow-scrolling:touch]">
         {NAV_GROUPS.map((g) => {
-          const items = role ? g.items.filter((i) => canSee(i, role) && (!i.demoOnly || isDemoMode)) : [];
+          const items = role ? g.items.filter((i) => canSee(i, store.user?.roles?.length ? store.user.roles : [role]) && (!i.demoOnly || isDemoMode)) : [];
           if (items.length === 0) return null;
           return (
             <div key={g.title} className="mb-4">

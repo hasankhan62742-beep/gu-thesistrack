@@ -39,8 +39,10 @@ ADMIN_ROLES = {"university_admin", "super_admin"}
 
 # Workflow required-document keys -> verifiable evidence. Keys with no
 # document category in the upload system (topic_proposal,
-# recommendation_letter, evaluation_report, viva_result) cannot be
-# verified yet and do not hard-block; the rest must exist on the case.
+# recommendation_letter) cannot be verified yet and do not hard-block;
+# the rest must exist on the case. Accepted submissions count as
+# evidence for their kind; a submitted examiner evaluation satisfies
+# evaluation_report and a recorded viva result satisfies viva_result.
 _DOC_CATEGORY = {
     "synopsis": "synopsis",
     "thesis_draft": "thesis",
@@ -131,12 +133,42 @@ def missing_required_docs(db: Session, case, stage: wf.StageDef) -> list[str]:
                     ["approved", "approved_with_conditions"])).first()
             if not exists:
                 missing.append(key)
+        elif key == "evaluation_report":
+            exists = db.query(models.EvaluationReport).filter(
+                models.EvaluationReport.case_id == case.id,
+                models.EvaluationReport.tenant_id == case.tenant_id,
+                models.EvaluationReport.status == "submitted").first()
+            if not exists:
+                missing.append(key)
+        elif key == "viva_result":
+            exists = db.query(models.VivaResult).filter(
+                models.VivaResult.case_id == case.id,
+                models.VivaResult.tenant_id == case.tenant_id).first()
+            if not exists:
+                missing.append(key)
         elif key in _DOC_CATEGORY:
             exists = db.query(models.ThesisDocument).filter(
                 models.ThesisDocument.case_id == case.id,
                 models.ThesisDocument.tenant_id == case.tenant_id,
                 models.ThesisDocument.category == _DOC_CATEGORY[key],
                 models.ThesisDocument.deleted_at.is_(None)).first()
+            if not exists:
+                # An ACCEPTED submission of the matching kind is
+                # evidence too (submissions wiring, 12 Dec 2026).
+                if key == "synopsis":
+                    exists = db.query(models.SynopsisSubmission).filter(
+                        models.SynopsisSubmission.case_id == case.id,
+                        models.SynopsisSubmission.tenant_id == case.tenant_id,
+                        models.SynopsisSubmission.status == "accepted").first()
+                else:
+                    kinds = {"thesis_draft": "draft",
+                             "thesis_final": "final",
+                             "corrected_thesis": "corrected"}
+                    exists = db.query(models.ThesisSubmission).filter(
+                        models.ThesisSubmission.case_id == case.id,
+                        models.ThesisSubmission.tenant_id == case.tenant_id,
+                        models.ThesisSubmission.submission_type == kinds.get(key, key),
+                        models.ThesisSubmission.status == "accepted").first()
             if not exists:
                 missing.append(key)
         # Unverifiable keys (no upload category yet) never hard-block.
@@ -274,3 +306,48 @@ def apply_stage_move(db: Session, user: CurrentUser, case, *,
         exclude_user_id=user.id)
     db.flush()
     return history
+
+
+def case_party_user_ids(db: Session, case) -> list[str]:
+    """Student + supervisor + co-supervisor + assigned examiners."""
+    user_ids: list[str] = []
+    student = db.query(models.ResearchStudent).filter(
+        models.ResearchStudent.id == case.student_id,
+        models.ResearchStudent.tenant_id == case.tenant_id).first()
+    if student and student.user_id:
+        user_ids.append(student.user_id)
+    if case.supervisor_id:
+        sup = db.query(models.Supervisor).filter(
+            models.Supervisor.id == case.supervisor_id,
+            models.Supervisor.tenant_id == case.tenant_id).first()
+        if sup and sup.user_id:
+            user_ids.append(sup.user_id)
+    if case.co_supervisor_id:
+        co = db.query(models.CoSupervisor).filter(
+            models.CoSupervisor.id == case.co_supervisor_id,
+            models.CoSupervisor.tenant_id == case.tenant_id).first()
+        if co and co.user_id:
+            user_ids.append(co.user_id)
+    for a in db.query(models.ExaminerAssignment).filter(
+            models.ExaminerAssignment.case_id == case.id,
+            models.ExaminerAssignment.tenant_id == case.tenant_id,
+            models.ExaminerAssignment.status == "assigned").all():
+        if a.examiner_user_id:
+            user_ids.append(a.examiner_user_id)
+    return list(dict.fromkeys(user_ids))
+
+
+def notify_users(db: Session, *, tenant_id: str, case_id: str | None,
+                 user_ids: list[str], event_type: str, title: str,
+                 body: str, exclude_user_id: str | None = None) -> int:
+    """Real in-app notification rows for specific users (deduped)."""
+    created = 0
+    for uid in dict.fromkeys(user_ids):
+        if not uid or uid == exclude_user_id:
+            continue
+        db.add(models.Notification(
+            tenant_id=tenant_id, user_id=uid, case_id=case_id,
+            event_type=event_type, channel="in_app", title=title,
+            body=body, status="sent"))
+        created += 1
+    return created

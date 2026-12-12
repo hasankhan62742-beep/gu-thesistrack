@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { isLiveBackend } from "@/lib/api-client";
+import { ExaminerLive } from "@/components/LiveWorkspaces";
 import { useStore, visibleCases, can } from "@/lib/store";
 import { EXAMINER_ASSIGNMENTS } from "@/lib/seed";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied, LiveEmpty } from "@/components/ui";
@@ -35,8 +36,7 @@ export default function ExaminerPage() {
   if (isLiveBackend) {
     return (
       <Shell>
-        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Examiner Workspace</h1>
-        <div className="mt-5"><LiveEmpty title="No records yet" sub="Examiner assignments will appear here once theses are sent for external evaluation in the live system." /></div>
+        <ExaminerLive />
       </Shell>
     );
   }

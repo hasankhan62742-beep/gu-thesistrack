@@ -19,7 +19,7 @@ export default function DashboardPage() {
     ? cases.filter((c) => store.liveBasrQueueRefs.includes(c.caseRef))
     : cases.filter((c) => ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
   const nearComplete = cases.filter((c) => c.progressPercent >= 75);
-  const pendingReviews = store.submissions.filter((s) => s.status === "submitted" || s.status === "under_review").length;
+  const pendingReviews = store.live ? store.liveSubmissions.filter((s) => s.status === "submitted").length : store.submissions.filter((s) => s.status === "submitted" || s.status === "under_review").length;
   const unread = store.notifications.filter((n) => !n.read).length;
   const role = store.user?.role;
   const roleLabel = store.user?.roleLabel ?? "";
@@ -112,7 +112,7 @@ export default function DashboardPage() {
                 <li className="py-3 text-sm"><Link href="/basr/queue" className="font-medium text-navy-900 hover:text-emerald-700">{basrQueue.length} case{basrQueue.length === 1 ? "" : "s"} in the BASR approval queue</Link><span className="block text-xs text-muted">Decisions are human-only; no auto-approve path.</span></li>
                 <li className="py-3 text-sm"><Link href="/supervisor" className="font-medium text-navy-900 hover:text-emerald-700">{pendingReviews} submission{pendingReviews === 1 ? "" : "s"} pending supervisor review</Link><span className="block text-xs text-muted">Reviewer, timestamp and document version are recorded.</span></li>
                 <li className="py-3 text-sm"><Link href="/reports" className="font-medium text-navy-900 hover:text-emerald-700">{nearComplete.length} case{nearComplete.length === 1 ? "" : "s"} at 75% progress or more</Link><span className="block text-xs text-muted">Nearing viva and degree processing.</span></li>
-                <li className="py-3 text-sm"><Link href="/audit" className="font-medium text-navy-900 hover:text-emerald-700">{store.deniedAttempts} denied permission attempt{store.deniedAttempts === 1 ? "" : "s"} on record</Link><span className="block text-xs text-muted">Every denial is written to the audit log.</span></li>
+                <li className="py-3 text-sm"><Link href="/audit" className="font-medium text-navy-900 hover:text-emerald-700">Audit log and denied attempts</Link><span className="block text-xs text-muted">Every decision, transition and denial is written to the server audit log.</span></li>
               </ul>
             </Card>
           </div>
@@ -255,7 +255,7 @@ export default function DashboardPage() {
           </Card>
           <Card className="p-5">
             <h3 className="font-semibold text-navy-900">Audit trail</h3>
-            <p className="mt-1 text-sm text-muted">{store.audit.length} audit entr{store.audit.length === 1 ? "y" : "ies"} recorded, including {store.deniedAttempts} denied attempt{store.deniedAttempts === 1 ? "" : "s"}.</p>
+            <p className="mt-1 text-sm text-muted">{store.live ? "Decisions, transitions, role changes and denials are recorded in the server audit log." : `${store.audit.length} audit entries recorded in this demo session.`}</p>
             <Link href="/audit" className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline">Open audit logs <ArrowRight className="h-4 w-4" /></Link>
           </Card>
         </div>

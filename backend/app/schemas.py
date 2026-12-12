@@ -370,6 +370,7 @@ class CaseOut(BaseModel):
     research_area: str | None = None
     program_level: str | None = None
     student_name: str | None = None
+    student_email: str | None = None
     registration_no: str | None = None
     supervisor_name: str | None = None
     co_supervisor_name: str | None = None
@@ -469,6 +470,11 @@ class BasrDecisionOut(BaseModel):
     conditions: str | None = None
     current_stage_order: int | None = None
     current_status: str | None = None
+    # HMAC tamper-evidence seal state (not a legal signature).
+    seal_configured: bool = False
+    sealed: bool = False
+    seal: str | None = None
+    sealed_at: str | None = None
 
 
 class BasrQueueItemOut(BaseModel):
@@ -510,20 +516,186 @@ class SimilarityReportCreate(BaseModel):
     report_date: date
 
 
-# --- examiners / viva -------------------------------------------------------
+# --- examiners / viva / submissions -----------------------------------------
 class ExaminerNominationCreate(BaseModel):
     case_id: str
-    examiner_name: str
+    examiner_name: str = Field(min_length=2, max_length=255)
     examiner_email: EmailStr | None = None
-    institution: str | None = None
-    expertise: str | None = None
+    institution: str | None = Field(default=None, max_length=255)
+    expertise: str | None = Field(default=None, max_length=2000)
+
+
+class ExaminerDirectoryOut(BaseModel):
+    """Assignment-dropdown row: a user holding the external_examiner
+    role with a completed profile (designation + department)."""
+    user_id: str
+    name: str | None = None
+    email: str | None = None
+    designation: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    profile_complete: bool = False
+
+
+class ExaminerAssignRequest(BaseModel):
+    examiner_user_id: str
+    evaluation_due_date: date | None = None
+    examiner_type: Literal["external", "internal"] = "external"
+
+
+class ExaminerUnassignRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class ExaminerAssignmentOut(BaseModel):
+    id: str
+    case_id: str
+    case_ref: str | None = None
+    case_title: str | None = None
+    student_name: str | None = None
+    registration_no: str | None = None
+    department_name: str | None = None
+    current_stage_order: int | None = None
+    current_stage_name: str | None = None
+    examiner_user_id: str | None = None
+    examiner_name: str
+    examiner_type: str
+    status: str
+    assigned_at: datetime | None = None
+    evaluation_due_date: date | None = None
+    evaluation_status: str | None = None  # none | draft | submitted
+
+
+class EvaluationSubmitRequest(BaseModel):
+    recommendation: Literal["accept", "minor_corrections",
+                            "major_corrections", "reject"]
+    comments: str | None = Field(default=None, max_length=10000)
+    document_id: str | None = None  # optional report document on the case
+    final: bool = True  # False saves a draft the examiner can edit
+
+
+class EvaluationOut(BaseModel):
+    id: str
+    assignment_id: str
+    case_id: str
+    case_ref: str | None = None
+    recommendation: str | None = None
+    comments: str | None = None
+    document_id: str | None = None
+    status: str  # draft | submitted
+    submitted_at: datetime | None = None
+    released: bool = False
+    released_at: datetime | None = None
+    # Examiner identity: staff + the examiner themselves only. The
+    # student never receives these fields (academic convention).
+    examiner_name: str | None = None
+    examiner_user_id: str | None = None
+
+
+class EvaluationReopenRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
 
 
 class VivaScheduleCreate(BaseModel):
     case_id: str
     scheduled_at: datetime
+    venue: str | None = Field(default=None, max_length=255)
+    mode: Literal["in_person", "online", "hybrid"] = "in_person"
+    panel_user_ids: list[str] = Field(default_factory=list, max_length=20)
+    panel_names: list[str] = Field(default_factory=list, max_length=20)
+
+
+class VivaRescheduleRequest(BaseModel):
+    scheduled_at: datetime
+    venue: str | None = Field(default=None, max_length=255)
+    mode: Literal["in_person", "online", "hybrid"] | None = None
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class VivaCancelRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class VivaPanelMember(BaseModel):
+    user_id: str | None = None
+    name: str
+    role: str | None = None
+
+
+class VivaScheduleOut(BaseModel):
+    id: str
+    case_id: str
+    case_ref: str | None = None
+    case_title: str | None = None
+    student_name: str | None = None
+    registration_no: str | None = None
+    scheduled_at: datetime
     venue: str | None = None
-    mode: str = "in_person"
+    mode: str
+    panel: list[VivaPanelMember] = []
+    status: str  # scheduled | held | cancelled
+    result: "VivaResultOut | None" = None
+
+
+class VivaResultCreate(BaseModel):
+    outcome: Literal["pass", "pass_with_corrections", "re_viva", "fail"]
+    remarks: str | None = Field(default=None, max_length=5000)
+    corrections_required: str | None = Field(default=None, max_length=5000)
+
+
+class VivaResultOut(BaseModel):
+    id: str
+    viva_id: str
+    case_id: str
+    case_ref: str | None = None
+    outcome: str
+    remarks: str | None = None
+    corrections_required: str | None = None
+    decided_at: datetime | None = None
+    recorded_by: str | None = None
+    current_stage_order: int | None = None
+    current_status: str | None = None
+    seal_configured: bool = False
+    sealed: bool = False
+    seal: str | None = None
+    sealed_at: str | None = None
+
+
+class SealVerifyOut(BaseModel):
+    configured: bool
+    sealed: bool
+    valid: bool | None = None
+    seal: str | None = None
+    sealed_at: str | None = None
+    note: str
+
+
+class SubmissionCreate(BaseModel):
+    case_id: str
+    kind: Literal["synopsis", "thesis_draft", "thesis_final",
+                  "corrected_thesis", "similarity_report"]
+    document_id: str
+
+
+class SubmissionReviewRequest(BaseModel):
+    decision: Literal["accept", "return"]
+    comment: str | None = Field(default=None, max_length=5000)
+
+
+class SubmissionOut(BaseModel):
+    id: str
+    case_id: str
+    case_ref: str | None = None
+    kind: str
+    document_id: str | None = None
+    file_name: str | None = None
+    version: int
+    status: str  # submitted | accepted | returned
+    submitted_at: datetime | None = None
+    submitted_by_name: str | None = None
+    reviewed_by_name: str | None = None
+    review_comment: str | None = None
+    reviewed_at: datetime | None = None
 
 
 # --- documents ------------------------------------------------------------
@@ -537,6 +709,7 @@ class DocumentOut(BaseModel):
     status: str
     version: int
     uploaded_by: str
+    uploaded_by_name: str | None = None
     uploaded_at: datetime
 
 
@@ -607,6 +780,8 @@ class SupportTicketOut(BaseModel):
     id: str
     ticket_ref: str
     user_id: str
+    user_name: str | None = None
+    created_at: datetime | None = None
     case_id: str | None = None
     subject: str
     description: str
@@ -752,3 +927,63 @@ class UploadSessionOut(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class TicketReplyCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class TicketReplyOut(BaseModel):
+    id: str
+    ticket_id: str
+    author_id: str
+    author_name: str | None = None
+    body: str
+    created_at: datetime | None = None
+
+
+class PolicyDocumentOut(BaseModel):
+    id: str
+    title: str
+    ref_no: str | None = None
+    issued_date: date | None = None
+    is_approved: bool = False
+    approved_by: str | None = None
+    version: int = 1
+
+
+class PolicyDocumentCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=255)
+    ref_no: str | None = Field(default=None, max_length=100)
+    issued_date: date | None = None
+
+
+class PolicyDocumentUpdate(BaseModel):
+    is_approved: bool | None = None
+    bump_version: bool = False
+
+
+class ComplianceRuleToggle(BaseModel):
+    is_active: bool
+
+
+class BasrMeetingCreate(BaseModel):
+    meeting_date: date
+    venue: str | None = Field(default=None, max_length=255)
+    chairperson: str | None = Field(default=None, max_length=255)
+
+
+class BasrMeetingOut(BaseModel):
+    id: str
+    meeting_ref: str
+    meeting_date: date
+    venue: str | None = None
+    chairperson: str | None = None
+    status: str
+    agenda: list[dict] = []
+
+
+class BasrAgendaCreate(BaseModel):
+    case_id: str
+    item_type: Literal["synopsis", "title_approval",
+                       "examiner_nomination", "other"] = "synopsis"

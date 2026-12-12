@@ -55,7 +55,12 @@ export default function BasrQueuePage() {
   const reviewCase = reviewId ? store.cases.find((c) => c.id === reviewId) : null;
   const prevDecisions = reviewCase ? store.basrDecisions.filter((d) => d.caseId === reviewCase.id) : [];
   const reviewDocs = reviewCase ? store.documents.filter((d) => d.caseId === reviewCase.id) : [];
-  const reviewSubs = reviewCase ? store.submissions.filter((s) => s.caseId === reviewCase.id) : [];
+  const reviewSubs = reviewCase
+    ? (store.live
+        ? store.liveSubmissions.filter((s) => s.case_id === reviewCase.id)
+            .map((s) => ({ id: s.id, kind: s.kind, status: s.status }))
+        : store.submissions.filter((s) => s.caseId === reviewCase.id))
+    : [];
 
   // Persisted comments for the case under review (live mode).
   useEffect(() => {
@@ -134,7 +139,7 @@ export default function BasrQueuePage() {
                 const st = stageOf(store, c.currentStageId);
                 const pending = c.stageEnteredAt
                   ? Math.max(0, Math.floor((Date.now() - new Date(c.stageEnteredAt).getTime()) / 86400000))
-                  : Math.max(0, (st?.slaDays ?? 0) - 3);
+                  : 0;
                 const priority = pending > 14 ? "High" : pending > 7 ? "Medium" : "Low";
                 return (
                   <tr key={c.id} className="border-b border-line last:border-0 hover:bg-paper">
@@ -180,8 +185,8 @@ export default function BasrQueuePage() {
             <div className="space-y-4 text-sm">
               <div><p className="font-semibold text-navy-900">Student</p><p className="text-muted">{reviewCase.studentName} ({reviewCase.registrationNo}) · {reviewCase.researchArea}</p></div>
               <div><p className="font-semibold text-navy-900">Supervisor</p><p className="text-muted">{reviewCase.supervisorName}</p></div>
-              <div><p className="font-semibold text-navy-900">Synopsis preview</p><p className="text-muted">“{reviewCase.title}” — synopsis submitted for {reviewCase.caseRef}. Full synopsis text is held in the Document Center; this preview shows the title, research area and submission record.</p></div>
-              <div><p className="font-semibold text-navy-900">Department recommendation</p><p className="text-muted">Departmental committee review recorded at Stage 6; recommendation on file in the case history. No departmental recommendation is invented here — see the case Activity tab for the recorded trail.</p></div>
+              <div><p className="font-semibold text-navy-900">Synopsis preview</p><p className="text-muted">“{reviewCase.title}” — {reviewSubs.some((s) => s.kind === "synopsis") ? "a synopsis submission is on record for this case (see checklist below)" : "no synopsis submission is on record yet"}. The document itself is in the Document Center.</p></div>
+              <div><p className="font-semibold text-navy-900">Department recommendation</p><p className="text-muted">See the case Activity tab for the recorded stage history and comments. Nothing is assumed here — only recorded events are shown there.</p></div>
               <div>
                 <p className="font-semibold text-navy-900">Documents checklist</p>
                 <ul className="mt-1 list-disc pl-5 text-muted">

@@ -6,7 +6,7 @@ import JourneyTimeline from "@/components/JourneyTimeline";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
 import { api as apiClient, isLiveBackend, type CaseCapabilities, type SupervisorDirectoryEntry } from "@/lib/api-client";
 import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
-import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Loading, ProgressBar, SealBadge } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
 
 const TABS = ["Overview", "Timeline", "Student", "Supervisor", "Synopsis", "BASR Decisions", "Progress", "Documents", "Compliance", "Examiner & Viva", "Activity"] as const;
@@ -57,9 +57,24 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
       .catch(() => { /* assignment card explains empty directory */ });
     return () => { cancelled = true; };
   }, []);
+  const [stageHistory, setStageHistory] = useState<Awaited<ReturnType<typeof apiClient.getStageHistory>>>([]);
+  const [commentBusy, setCommentBusy] = useState(false);
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    if (!store.cases.some((x) => x.id === id) && !store.syncing) void store.syncLiveData();
+    apiClient.getStageHistory(id).then(setStageHistory).catch(() => setStageHistory([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   const c = store.cases.find((x) => x.id === id);
   const visible = visibleCases(store).some((x) => x.id === id);
 
+  if ((!c || !visible) && store.syncing) {
+    return (
+      <Shell>
+        <Card className="p-6"><Loading label="Loading case…" /></Card>
+      </Shell>
+    );
+  }
   if (!c || !visible) {
     return (
       <Shell>
@@ -75,18 +90,27 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   const st = stageOf(store, c.currentStageId);
   const curOrder = st?.order ?? 1;
   const docs = store.documents.filter((d) => d.caseId === c.id);
-  const subs = store.submissions.filter((s) => s.caseId === c.id);
+  const subs = store.live
+    ? store.liveSubmissions.filter((s) => s.case_id === c.id).map((s) => ({
+        id: s.id, kind: s.kind, title: s.file_name ?? s.kind, status: s.status,
+        submittedAt: s.submitted_at ?? "", submittedBy: s.submitted_by_name ?? "",
+        reviewer: s.reviewed_by_name ?? undefined, reviewNote: s.review_comment ?? undefined,
+        version: s.version,
+      }))
+    : store.submissions.filter((s) => s.caseId === c.id);
   const synopsis = subs.find((s) => s.kind === "synopsis");
   const comments = store.comments.filter((x) => x.caseId === c.id);
   const history = store.audit.filter((a) => a.caseRef === c.caseRef).slice(0, 10);
   const nextStage = store.stages.find((s) => s.order === curOrder + 1);
-  const deadline = st ? new Date(Date.now() + st.slaDays * 86400000).toISOString().slice(0, 10) : "";
+  const deadline = st && c.stageEnteredAt ? new Date(new Date(c.stageEnteredAt).getTime() + st.slaDays * 86400000).toISOString().slice(0, 10) : "";
+  const liveViva = store.live ? store.liveVivas.find((v) => v.case_id === c.id) : undefined;
   const viva = store.vivas.find((v) => v.caseId === c.id);
   const evals = store.evaluations.filter((e) => e.caseId === c.id);
+  const liveEvals = store.live ? store.liveEvaluations.filter((e) => e.case_id === c.id) : [];
   const decisions = store.basrDecisions.filter((d) => d.caseId === c.id);
   const progress = store.progressReports.filter((r) => r.caseId === c.id);
   const meetings = store.meetings.filter((m) => m.caseId === c.id);
-  const student = undefined as { email?: string; status?: string } | undefined; // scholar profile fields come from the API profile, not seed data
+  const student = { email: c.studentEmail ?? undefined, status: c.status };
 
   const advanceBlocked = caps?.blockedActions.find((b) => b.action === "advance_stage")?.reason ?? null;
   const returnBlocked = caps?.blockedActions.find((b) => b.action === "return_stage")?.reason ?? null;
@@ -168,9 +192,9 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             <Card className="p-5">
               <p className="text-sm text-muted">Current stage deadline</p>
               <p className="font-semibold text-navy-900">Stage SLA: {st?.slaDays ?? 0} days</p>
-              <p className="text-sm text-muted">Computed deadline: {deadline || "—"}</p>
+              <p className="text-sm text-muted">{c.stageEnteredAt ? `In stage since ${c.stageEnteredAt.slice(0, 10)} · SLA deadline ${deadline}` : "Stage entry date not recorded yet"}</p>
               <p className="mt-2 text-xs text-muted">Owner: {st?.ownerRole} · Escalates to: {st?.escalationRole}</p>
-              {viva ? <p className="mt-2 text-sm text-muted">Viva: {viva.date} {viva.time}, {viva.venue}{viva.outcome ? ` — ${viva.outcome}` : ""}</p> : null}
+              {liveViva ? <p className="mt-2 text-sm text-muted">Viva: {new Date(liveViva.scheduled_at).toLocaleString()}, {liveViva.venue ?? liveViva.mode}{liveViva.result ? ` — ${liveViva.result.outcome.replace(/_/g, " ")}` : ` (${liveViva.status})`}</p> : viva ? <p className="mt-2 text-sm text-muted">Viva: {viva.date} {viva.time}, {viva.venue}{viva.outcome ? ` — ${viva.outcome}` : ""}</p> : null}
             </Card>
             <Card className="p-5 lg:col-span-3">
               <h2 className="text-[20px] font-semibold text-navy-900">Advance the case</h2>
@@ -349,11 +373,11 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             <h2 className="text-[20px] font-semibold text-navy-900">Synopsis</h2>
             {synopsis ? (
               <div className="mt-3 text-sm">
-                <p className="font-medium text-navy-900">{synopsis.title} <Badge tone={synopsis.status === "approved" ? "green" : synopsis.status === "revision_requested" ? "red" : "amber"}>{synopsis.status.replace("_", " ")}</Badge></p>
+                <p className="font-medium text-navy-900">{synopsis.title} <Badge tone={synopsis.status === "approved" || synopsis.status === "accepted" ? "green" : synopsis.status === "revision_requested" || synopsis.status === "returned" ? "red" : "amber"}>{synopsis.status.replace("_", " ")}</Badge></p>
                 <p className="mt-1 text-muted">Submitted {synopsis.submittedAt.slice(0, 10)} by {synopsis.submittedBy}{synopsis.reviewer ? ` · Reviewed by ${synopsis.reviewer}` : ""}{synopsis.reviewNote ? ` — ${synopsis.reviewNote}` : ""}</p>
               </div>
             ) : <p className="mt-3 text-sm text-muted">No synopsis submitted yet for this case.</p>}
-            <p className="mt-3 text-sm text-muted">Thesis title: {c.title}. The full synopsis document, when uploaded, appears in the Documents tab as versioned metadata.</p>
+            <p className="mt-3 text-sm text-muted">Thesis title: {c.title}. The full synopsis document, when uploaded, appears in the Documents tab with its version.</p>
             <Link href="/submissions" className="mt-4 inline-block rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Go to Submission Center</Link>
           </Card>
         ) : null}
@@ -368,6 +392,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
                   <span className="block text-xs text-muted">{d.date} · Meeting {d.meetingRef} · By {d.decisionMaker}</span>
                   <span className="block text-muted">{d.remarks}</span>
                   {d.conditions ? <span className="block text-muted">Conditions: {d.conditions}</span> : null}
+                  {store.live ? <span className="mt-1 block"><SealBadge configured={d.sealConfigured} sealed={d.sealed} /></span> : null}
                 </li>
               ))}
               {decisions.length === 0 ? <li className="py-3 text-sm text-muted">No BASR decision recorded for this case yet.</li> : null}
@@ -406,6 +431,17 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
                 <li key={d.id} className="py-3 text-sm">
                   <span className="font-medium text-navy-900">{d.name}</span> <Badge tone={d.status === "approved" ? "green" : d.status === "revision_requested" ? "red" : "amber"}>{d.status.replace("_", " ")}</Badge>
                   <span className="block text-xs text-muted">v{d.version} · {d.category} · {d.fileType} · {d.sizeKb} KB · {d.uploadedBy} · {d.uploadedAt.slice(0, 10)}</span>
+                  {store.live ? (
+                    <button type="button" className="mt-1 text-sm font-medium text-emerald-700 hover:underline"
+                      onClick={async () => {
+                        try {
+                          const { download_url } = await apiClient.downloadDocument(d.id);
+                          window.open(download_url, "_blank", "noopener");
+                        } catch (e) { setMoveError(e instanceof Error ? e.message : "Could not create a download link."); }
+                      }}>
+                      Download (signed link)
+                    </button>
+                  ) : null}
                 </li>
               ))}
               {docs.length === 0 ? <li className="py-3 text-sm text-muted">No documents uploaded yet.</li> : null}
@@ -426,7 +462,14 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
         {tab === "Examiner & Viva" ? (
           <Card className="p-6">
             <h2 className="text-[20px] font-semibold text-navy-900">Examiner &amp; Viva</h2>
-            {viva ? (
+            {liveViva ? (
+              <div className="mt-3 text-sm">
+                <p className="font-medium text-navy-900">Viva: {new Date(liveViva.scheduled_at).toLocaleString()} · {liveViva.mode.replace(/_/g, " ")}{liveViva.venue ? ` · ${liveViva.venue}` : ""}</p>
+                {liveViva.panel.length ? <p className="text-muted">Panel: {liveViva.panel.map((p) => p.name).join(", ")}</p> : null}
+                <p className="text-muted">Status: {liveViva.status}{liveViva.result ? ` · Result: ${liveViva.result.outcome.replace(/_/g, " ")}${liveViva.result.corrections_required ? ` — Corrections: ${liveViva.result.corrections_required}` : ""}` : ""}</p>
+                {liveViva.result ? <p className="mt-1"><SealBadge configured={liveViva.result.seal_configured} sealed={liveViva.result.sealed} /></p> : null}
+              </div>
+            ) : viva ? (
               <div className="mt-3 text-sm">
                 <p className="font-medium text-navy-900">Viva: {viva.date} {viva.time}, {viva.venue}</p>
                 <p className="text-muted">Committee: {viva.committee}</p>
@@ -435,7 +478,12 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             ) : <p className="mt-3 text-sm text-muted">No viva scheduled for this case yet.</p>}
             <div className="mt-4">
               <p className="font-semibold text-navy-900">Examiner evaluations</p>
-              {evals.length === 0 ? <p className="mt-1 text-sm text-muted">No evaluation submitted yet.</p> : evals.map((e) => (
+              {store.live ? (
+                liveEvals.length === 0 ? <p className="mt-1 text-sm text-muted">No evaluation visible yet. Students see an outcome only after the coordinator releases it, and never see the examiner&apos;s identity.</p>
+                : liveEvals.map((e) => (
+                  <p key={e.id} className="mt-1 text-sm text-muted">{e.examiner_name ?? "External examiner"}: {(e.recommendation ?? "pending").replace(/_/g, " ")} ({e.status}{e.released_at ? ", released" : ""}){e.comments ? ` — ${e.comments}` : ""}</p>
+                ))
+              ) : evals.length === 0 ? <p className="mt-1 text-sm text-muted">No evaluation submitted yet.</p> : evals.map((e) => (
                 <p key={e.id} className="mt-1 text-sm text-muted">{e.examiner}: {e.recommendation} (originality {e.originality}/10, methodology {e.methodology}/10, presentation {e.presentation}/10){e.comments ? ` — ${e.comments}` : ""}</p>
               ))}
             </div>
@@ -450,13 +498,20 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
           <Card className="p-6">
             <h2 className="text-[20px] font-semibold text-navy-900">Activity</h2>
             <ul className="mt-3 divide-y divide-slate-100">
-              {history.map((a) => (
+              {store.live ? stageHistory.map((h) => (
+                <li key={h.id} className="py-2.5 text-sm">
+                  <span className="font-medium text-navy-900">{h.action.replace(/_/g, " ")}{h.from_stage_order && h.to_stage_order ? ` — stage ${h.from_stage_order} → ${h.to_stage_order}` : ""}</span>
+                  <span className="block text-xs text-muted">{(h.created_at ?? "").slice(0, 16).replace("T", " ")} · {h.actor_email ?? ""}{h.reason ? ` — ${h.reason}` : ""}</span>
+                </li>
+              )) : null}
+              {store.live && stageHistory.length === 0 ? <li className="py-3 text-sm text-muted">No stage history recorded yet.</li> : null}
+              {!store.live ? history.map((a) => (
                 <li key={a.id} className="py-2.5 text-sm">
                   <span className="font-medium text-navy-900">{a.action.replace(/_/g, " ")}</span>
                   <span className="block text-xs text-muted">{a.at.slice(0, 16).replace("T", " ")} · {a.actor} ({a.role}) — {a.detail}</span>
                 </li>
-              ))}
-              {history.length === 0 ? <li className="py-3 text-sm text-muted">No history recorded yet.</li> : null}
+              )) : null}
+              {!store.live && history.length === 0 ? <li className="py-3 text-sm text-muted">No history recorded yet.</li> : null}
             </ul>
             <h3 className="mt-5 font-semibold text-navy-900">Comments</h3>
             <ul className="mt-2 space-y-3">
@@ -472,13 +527,15 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               e.preventDefault();
               if (!comment.trim()) return;
               setCommentError("");
+              setCommentBusy(true);
               void store.addComment(c.id, comment.trim()).then((r) => {
+                setCommentBusy(false);
                 if (r.ok) setComment("");
                 else setCommentError(r.error ?? "Could not post the comment.");
               });
             }}>
               <input className={inputCls} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment…" />
-              <Btn type="submit">Post</Btn>
+              <Btn type="submit" disabled={commentBusy}>{commentBusy ? "Posting…" : "Post"}</Btn>
             </form>
             {commentError ? <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{commentError}</p> : null}
           </Card>

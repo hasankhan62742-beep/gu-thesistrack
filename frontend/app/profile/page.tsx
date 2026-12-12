@@ -6,7 +6,7 @@ import {
   api, ApiError, isLiveBackend,
   type FacultyWithDepartments, type UserProfile,
 } from "@/lib/api-client";
-import { Card, Btn, Field, inputCls } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { Camera, Loader2, CheckCircle2, Save, Trash2 } from "lucide-react";
 
 function errorMessage(e: unknown, fallback: string): string {
@@ -67,12 +67,18 @@ export default function ProfilePage() {
   const [designation, setDesignation] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [avatar, setAvatar] = useState<string | null>(null);
+  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null);
+  const [mfaPassword, setMfaPassword] = useState("");
+  const [mfaSecret, setMfaSecret] = useState<{ secret: string; otpauth_url: string; recovery_codes: string[] } | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaMsg, setMfaMsg] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isLiveBackend) return;
     let cancelled = false;
-    Promise.all([api.me(), api.listDepartments()])
+    Promise.all([api.me().then((me) => { setMfaEnabled(Boolean(me.mfa_enabled)); return me; }), api.listDepartments()])
       .then(([me, facs]) => {
         if (cancelled) return;
         const p: UserProfile = me.profile;
@@ -276,6 +282,71 @@ export default function ProfilePage() {
             </form>
           )}
         </Card>
+
+        {isLiveBackend ? (
+          <Card className="mt-4">
+            <CardHeader title="Two-factor authentication (MFA)"
+              sub="Protect your account with an authenticator app code at sign-in"
+              action={mfaEnabled === null ? undefined : <Badge tone={mfaEnabled ? "green" : "amber"}>{mfaEnabled ? "Enabled" : "Not enabled"}</Badge>} />
+            <div className="space-y-3 px-5 py-4">
+              {mfaMsg ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{mfaMsg}</p> : null}
+              {!mfaEnabled && !mfaSecret ? (
+                <>
+                  <Field label="Confirm your password to start MFA setup">
+                    <input className={inputCls} type="password" value={mfaPassword} onChange={(e) => setMfaPassword(e.target.value)} autoComplete="current-password" />
+                  </Field>
+                  <Btn disabled={mfaBusy || !mfaPassword} onClick={async () => {
+                    setMfaBusy(true); setMfaMsg("");
+                    try { setMfaSecret(await api.mfaSetup(mfaPassword)); }
+                    catch (e) { setMfaMsg(errorMessage(e, "Could not start MFA setup.")); }
+                    finally { setMfaBusy(false); }
+                  }}>{mfaBusy ? "Starting…" : "Start MFA setup"}</Btn>
+                </>
+              ) : null}
+              {mfaSecret ? (
+                <>
+                  <p className="text-sm text-navy-900">Add this secret to your authenticator app (Google Authenticator, Authy, etc.), then enter the 6-digit code it shows:</p>
+                  <p className="break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-sm">{mfaSecret.secret}</p>
+                  <p className="text-sm text-muted">Save these one-time recovery codes somewhere safe — each works once if you lose your phone:</p>
+                  <p className="break-all rounded-lg bg-[#FDF1E4] px-3 py-2 font-mono text-sm text-[#A34E08]">{mfaSecret.recovery_codes.join("  ")}</p>
+                  <Field label="6-digit code from your authenticator app">
+                    <input className={inputCls} inputMode="numeric" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
+                  </Field>
+                  <Btn disabled={mfaBusy || mfaCode.trim().length < 6} onClick={async () => {
+                    setMfaBusy(true); setMfaMsg("");
+                    try {
+                      await api.mfaVerifySetup(mfaCode.trim());
+                      setMfaEnabled(true); setMfaSecret(null); setMfaPassword(""); setMfaCode("");
+                      setMfaMsg("Two-factor authentication is now enabled. You will be asked for a code at sign-in.");
+                    } catch (e) { setMfaMsg(errorMessage(e, "That code did not verify. Try the current code from your app.")); }
+                    finally { setMfaBusy(false); }
+                  }}>{mfaBusy ? "Verifying…" : "Verify and enable MFA"}</Btn>
+                </>
+              ) : null}
+              {mfaEnabled ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Password">
+                      <input className={inputCls} type="password" value={mfaPassword} onChange={(e) => setMfaPassword(e.target.value)} autoComplete="current-password" />
+                    </Field>
+                    <Field label="Current authenticator code">
+                      <input className={inputCls} inputMode="numeric" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
+                    </Field>
+                  </div>
+                  <Btn variant="danger" disabled={mfaBusy || !mfaPassword || mfaCode.trim().length < 6} onClick={async () => {
+                    setMfaBusy(true); setMfaMsg("");
+                    try {
+                      await api.mfaDisable(mfaPassword, mfaCode.trim());
+                      setMfaEnabled(false); setMfaPassword(""); setMfaCode("");
+                      setMfaMsg("Two-factor authentication disabled.");
+                    } catch (e) { setMfaMsg(errorMessage(e, "Could not disable MFA.")); }
+                    finally { setMfaBusy(false); }
+                  }}>{mfaBusy ? "Disabling…" : "Disable MFA"}</Btn>
+                </>
+              ) : null}
+            </div>
+          </Card>
+        ) : null}
       </div>
     </Shell>
   );

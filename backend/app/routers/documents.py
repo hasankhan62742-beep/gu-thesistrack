@@ -253,11 +253,16 @@ def _case_for(user: CurrentUser, db: Session, case_id: str) -> models.ResearchCa
     return case
 
 
-def _doc_out(doc: models.ThesisDocument, version: int) -> schemas.DocumentOut:
+def _doc_out(doc: models.ThesisDocument, version: int,
+             db: Session | None = None) -> schemas.DocumentOut:
+    uploader = (db.query(models.User).filter(models.User.id == doc.uploaded_by).first()
+                if db is not None else None)
     return schemas.DocumentOut(
         id=doc.id, case_id=doc.case_id, category=doc.category, file_name=doc.file_name,
         mime_type=doc.mime_type, file_size_bytes=doc.file_size_bytes, status=doc.status,
-        version=version, uploaded_by=doc.uploaded_by, uploaded_at=doc.uploaded_at,
+        version=version, uploaded_by=doc.uploaded_by,
+        uploaded_by_name=uploader.full_name if uploader else None,
+        uploaded_at=doc.uploaded_at,
     )
 
 
@@ -367,7 +372,7 @@ async def upload_document(
                 details=f"Uploaded {safe_name} ({category}, v{version_no}, {total} bytes, case {case.id})")
     db.commit()
     db.refresh(doc)
-    return _doc_out(doc, version_no)
+    return _doc_out(doc, version_no, db)
 
 
 # --- staged uploads (borrow #1) -------------------------------------------
@@ -516,7 +521,7 @@ def verify_upload_session(session_id: str, change_note: str | None = None,
     s.verified_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(doc)
-    return _doc_out(doc, version_no)
+    return _doc_out(doc, version_no, db)
 
 
 @router.post("/upload-sessions/{session_id}/abort", response_model=schemas.UploadSessionOut)
@@ -575,7 +580,7 @@ def list_documents(case_id: str | None = Query(None), db: Session = Depends(get_
         last = (db.query(models.DocumentVersion)
                 .filter(models.DocumentVersion.document_id == doc.id)
                 .order_by(models.DocumentVersion.version.desc()).first())
-        out.append(_doc_out(doc, last.version if last else 1))
+        out.append(_doc_out(doc, last.version if last else 1, db))
     return out
 
 
@@ -599,7 +604,7 @@ def get_document(document_id: str, db: Session = Depends(get_db),
     last = (db.query(models.DocumentVersion)
             .filter(models.DocumentVersion.document_id == doc.id)
             .order_by(models.DocumentVersion.version.desc()).first())
-    return _doc_out(doc, last.version if last else 1)
+    return _doc_out(doc, last.version if last else 1, db)
 
 
 @router.get("/{document_id}/versions", response_model=list[schemas.DocumentVersionOut])

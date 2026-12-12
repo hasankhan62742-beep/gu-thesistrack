@@ -135,8 +135,9 @@ export default function DocsPage() {
               { item: "Server-side authorization (FastAPI)", done: true, note: "Every API request re-checks role and tenant on the server; frontend checks are only for display." },
               { item: "Rate limiting + login lockout", done: true, note: "Auth endpoints are rate-limited; 5 failed logins lock the account for 15 minutes." },
               { item: "Postgres row-level security (RLS)", done: true, note: "RLS is forced on tenant tables in the live database, on top of app-level checks." },
-              { item: "MFA (TOTP)", done: true, note: "Available for admin / BASR / ORIC accounts; enrolment UI is a follow-up." },
-              { item: "Private object storage for documents", done: false, note: "Uploads are built; a private storage bucket is not configured yet in this pilot." },
+              { item: "MFA (TOTP)", done: true, note: "Enrol from My Profile → Two-factor authentication; recovery codes issued at setup." },
+              { item: "Private object storage for documents", done: true, note: "Private bucket configured; staged uploads are content-verified and downloads use short-lived signed URLs only." },
+              { item: "HMAC seal on BASR decisions and viva results", done: true, note: "Tamper-evidence hash chain when the server seal key is configured — not a legal signature. Unconfigured shows honestly as “seal not configured”." },
               { item: "WhatsApp / Turnitin", done: false, note: "NOT CONFIGURED — WhatsApp needs Meta business verification; Turnitin needs a university licence. Email (Resend) is configured for verification codes." },
             ].map((s) => (
               <li key={s.item} className="flex items-start gap-3 py-3">
@@ -162,17 +163,16 @@ export default function DocsPage() {
                 <li>Real Ghazi University structure: 4 faculties, 27 departments, 28-stage workflow, 10 BASR compliance rules (GU-BASR/109/26). The live database starts empty — no fictional records.</li>
                 <li>Client-side compliance engine mirroring backend compliance.py (BASR-01..10) and integrity engine mirroring integrity.py, running on real text.</li>
                 <li>Self-signup with email verification code, admin-granted roles, role-scoped live cases, BASR approval queue, document upload, progress reports, supervision meetings, support tickets, in-app notifications, analytics from live records, CSV exports, append-only audit log.</li>
-                <li>Backend test suite (152 tests) covering auth, RBAC, tenant isolation, signup verification and admin roles.</li>
+                <li>Examiner assignment and evaluation with release-to-student, viva scheduling and results, versioned submissions with review, BASR meetings and agendas, ticket replies, policy and escalation settings, MFA enrolment — all wired to the live API.</li>
+                <li>Backend test suite (230+ tests) covering auth, RBAC, tenant isolation, workflow gates, examination, submissions and seal verification.</li>
               </ul>
             </div>
             <div>
               <h3 className="font-semibold text-[#8A6D1B]">Partial</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                <li>BASR decision recording, stage transitions, case comments and notification mark-read are wired to the live API. Viva scheduling, examiner evaluation and submissions are not yet wired and show honest empty states in the pilot.</li>
-                <li>Document upload endpoint is built with server-side verification; private storage bucket configuration is pending.</li>
+                <li>Notification emails queue in an outbox and send only on an admin-triggered drain, so they never silently consume the daily email quota reserved for verification codes.</li>
                 <li>Monthly trend analytics wait for real case history — never estimated.</li>
-                <li>Supervisor/scholar directories are not yet exposed by the API; those sections show honest empty states.</li>
-              </ul>
+                              </ul>
             </div>
             <div>
               <h3 className="font-semibold text-red-700">Stubbed / not built</h3>
@@ -180,15 +180,13 @@ export default function DocsPage() {
                 <li>WhatsApp notifications and Turnitin similarity — not configured (see Integrations).</li>
                 <li>DOI/Crossref verification — not connected; DOIs are reported unverified.</li>
                 <li>Formal Ghazi University approval and adoption — this is a prototype proposed for the university.</li>
-                <li>Password-reset email flow (admin resets passwords for now).</li>
-              </ul>
+                              </ul>
             </div>
             <div>
               <h3 className="font-semibold text-navy-900">Exact next actions</h3>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-700">
                 <li>Present the pilot to BASR / ORIC and agree the pilot department.</li>
-                <li>Wire viva scheduling, examiner evaluation and submissions to the API.</li>
-                <li>Configure private document storage; then Meta WhatsApp verification if the university adopts the system.</li>
+                <li>Run the pilot with one department; then Meta WhatsApp verification and a Turnitin licence if the university adopts the system.</li>
               </ol>
             </div>
           </div>

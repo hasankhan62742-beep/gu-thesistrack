@@ -11,7 +11,7 @@ export interface DemoAccount { username: string; role: RoleId; roleLabel: string
 
 export const STORE_KEY = "gu-thesistrack-v1";
 
-export interface SessionUser { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string;
+export interface SessionUser { username: string; role: RoleId; roles?: string[]; tenantId?: string; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string;
   /** Profile picture data URL from /auth/me. undefined = not fetched yet
    *  (e.g. after a page reload — it is never persisted to localStorage);
    *  null = fetched, user has no picture (initials fallback shows). */
@@ -23,7 +23,7 @@ export interface Submission { id: string; caseId: string; caseRef: string; kind:
 export interface ProgressReport { id: string; caseId: string; caseRef: string; period: string; literature: number; methodology: number; data: number; analysis: number; writing: number; supervisorFeedback?: string; meetingDate?: string; createdBy: string; createdAt: string; content?: string; }
 export interface MeetingRecord { id: string; caseId: string; caseRef: string; date: string; notes: string; recordedBy: string; }
 export interface Viva { id: string; caseId: string; caseRef: string; date: string; time: string; venue: string; committee: string; outcome?: string; corrections?: string; recordedBy?: string; }
-export interface BasrDecision { id: string; caseId: string; caseRef: string; meetingRef: string; decision: string; approvalRef: string; decisionMaker: string; remarks: string; conditions?: string; date: string; }
+export interface BasrDecision { id: string; caseId: string; caseRef: string; meetingRef: string; decision: string; approvalRef: string; decisionMaker: string; remarks: string; conditions?: string; date: string; sealConfigured?: boolean; sealed?: boolean; }
 export interface AppNotification { id: string; userId: string; caseId: string; caseRef?: string; eventType: string; channel: string; title: string; body: string; status: string; read: boolean; createdAt: string; simulated?: boolean; }
 export interface Ticket { id: string; subject: string; category: string; status: "open" | "in_progress" | "resolved"; createdBy: string; createdAt: string; messages: { by: string; text: string; at: string }[]; }
 export interface AuditEntry { id: string; at: string; actor: string; role: string; action: string; caseRef?: string; detail: string; }
@@ -63,6 +63,10 @@ export interface StoreState {
   escalation: EscalationSettings;
   basrCounter: number;
   deniedAttempts: number;
+  syncing: boolean;
+  liveSubmissions: import("./api-client").SubmissionOut[];
+  liveVivas: import("./api-client").VivaSchedule[];
+  liveEvaluations: import("./api-client").EvaluationOut[];
 }
 
 function initialState(): StoreState {
@@ -77,7 +81,8 @@ function initialState(): StoreState {
     basrDecisions: [], notifications: [], tickets: [], audit: [],
     evaluations: [], similarityReports: [], comments: [],
     escalation: { supervisorReviewDays: 14, basrQueueDays: 21, vivaSchedulingDays: 21, deadlineWarningDays: 3 },
-    basrCounter: 1, deniedAttempts: 0,
+    basrCounter: 1, deniedAttempts: 0, syncing: false,
+    liveSubmissions: [], liveVivas: [], liveEvaluations: [],
   };
 }
 
@@ -102,9 +107,9 @@ export function stageOf(state: StoreState, id: string): WorkflowStage | undefine
 }
 
 export function can(state: StoreState, action: string): boolean {
-  const role = state.user?.role;
-  if (!role) return false;
-  if (role === "super_admin" || role === "university_admin") return true;
+  const roles = state.user?.roles?.length ? state.user.roles : (state.user?.role ? [state.user.role] : []);
+  if (!roles.length) return false;
+  if (roles.includes("super_admin") || roles.includes("university_admin")) return true;
   const perms: Record<string, RoleId[]> = {
     basr_decide: ["basr_director"],
     supervisor_review: ["supervisor", "co_supervisor"],
@@ -114,7 +119,7 @@ export function can(state: StoreState, action: string): boolean {
     submit_case: ["student"],
     manage_rules: ["super_admin", "university_admin", "basr_director"],
   };
-  return (perms[action] ?? []).includes(role);
+  return (perms[action] ?? []).some((r) => roles.includes(r));
 }
 
 interface StoreApi extends StoreState {
@@ -232,7 +237,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const name = (me?.full_name && me.full_name !== me.email ? me.full_name : null)
         ?? email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
       const user: SessionUser = {
-        username: email.trim(), role, roleLabel: ROLE_LABELS[role] ?? role.replace(/_/g, " "),
+        username: email.trim(), role, roles, tenantId: (claims.tenant_id as string) ?? tok.tenant_id, roleLabel: ROLE_LABELS[role] ?? role.replace(/_/g, " "),
         name, email: email.trim(),
         studentId: typeof claims.student_id === "string" ? claims.student_id : undefined,
         avatarUrl: me?.profile?.avatar_data_url ?? null,
@@ -294,13 +299,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       syncLiveData: async () => {
         if (!isLiveBackend) return;
+        setState((s) => ({ ...s, syncing: true }));
         try {
-          const [cases, notifications, reports, meetings, tickets, docs, queue, decisions] = await Promise.all([
+          const [cases, notifications, reports, meetings, tickets, docs, queue, decisions, submissions, vivas, evaluations] = await Promise.all([
             apiClient.listCases(1, 100), apiClient.listNotifications().catch(() => []),
             apiClient.listProgressReports().catch(() => []), apiClient.listMeetings().catch(() => []),
             apiClient.listTickets().catch(() => []), apiClient.listDocuments().catch(() => []),
             apiClient.listBasrQueue().catch(() => []),
             apiClient.listBasrDecisions().catch(() => []),
+            apiClient.listSubmissions().catch(() => []),
+            apiClient.listVivas().catch(() => []),
+            apiClient.listEvaluations().catch(() => []),
           ]);
           // Stored stage order (migration 0009) is the source of truth
           // for the Research Journey. The progress-derived fallback only
@@ -313,7 +322,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           };
           const mappedCases: ResearchCase[] = cases.map((c) => ({
             id: c.id, caseRef: c.case_ref, studentId: c.student_id,
-            studentName: c.student_name ?? `Scholar ${c.student_id.slice(0, 8)}`,
+            studentName: c.student_name ?? `Scholar ${c.student_id.slice(0, 8)}`, studentEmail: c.student_email ?? null,
             registrationNo: c.registration_no ?? "",
             supervisorId: c.supervisor_id ?? "", supervisorName: c.supervisor_name ?? "",
             coSupervisorId: c.co_supervisor_id ?? "", coSupervisorName: c.co_supervisor_name ?? "",
@@ -331,14 +340,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           };
           setState((s) => ({
             ...s,
-            cases: mappedCases,
+            cases: mappedCases, syncing: false,
+            liveSubmissions: submissions, liveVivas: vivas, liveEvaluations: evaluations,
             liveBasrQueueRefs: queue.map((q) => q.case_ref),
             basrDecisions: decisions.map((d) => ({
               id: d.id, caseId: d.case_id, caseRef: d.case_ref ?? "",
               meetingRef: d.meeting_ref ?? "—", decision: d.decision_type,
               approvalRef: d.approval_ref ?? "", decisionMaker: d.decision_maker,
               remarks: d.remarks ?? "", conditions: d.conditions ?? undefined,
-              date: d.decision_date,
+              date: d.decision_date, sealConfigured: d.seal_configured, sealed: d.sealed,
             })),
             notifications: notifications.map((n) => ({
               id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
@@ -357,19 +367,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               date: (m.meeting_date ?? "").slice(0, 10), notes: m.notes ?? "", recordedBy: m.supervisor_id,
             })),
             tickets: tickets.map((t) => ({
-              id: t.id, subject: t.subject, category: "General",
+              id: t.id, subject: `${t.ticket_ref} — ${t.subject}`,
+              category: `Priority: ${t.priority}`,
               status: t.status === "closed" ? "resolved" : (t.status as "open" | "in_progress" | "resolved"),
-              createdBy: t.user_id, createdAt: "",
-              messages: [{ by: t.user_id, text: t.description, at: "" }],
+              createdBy: t.user_name ?? "Account holder",
+              createdAt: t.created_at ?? "",
+              messages: [{ by: t.user_name ?? "Account holder", text: t.description, at: t.created_at ?? "" }],
             })),
             documents: docs.map((d) => ({
               id: d.id, caseId: d.case_id, caseRef: refOf(d.case_id), name: d.file_name,
               category: d.category, fileType: d.mime_type.includes("pdf") ? "PDF" : "DOCX",
               sizeKb: Math.round(d.file_size_bytes / 1024), version: d.version,
-              status: "pending_review" as const, uploadedBy: d.uploaded_by, uploadedAt: d.uploaded_at,
+              status: (["pending_review","approved","revision_requested"].includes(d.status) ? d.status : "pending_review") as "pending_review" | "approved" | "revision_requested", uploadedBy: d.uploaded_by_name ?? "Account holder", uploadedAt: d.uploaded_at,
             })),
           }));
         } catch (e) {
+          setState((s) => ({ ...s, syncing: false }));
           pushToast(`Could not load live data: ${e instanceof Error ? e.message : "API error"}`, "error");
         }
       },
@@ -599,7 +612,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addTicket: async (subject, category, text) => {
         if (state.live) {
           try {
-            await apiClient.createTicket(subject, text);
+            await apiClient.createTicket(subject, text, undefined, ["low","normal","high","urgent"].includes(category) ? category : "normal");
             await built.syncLiveData();
             return { ok: true };
           } catch (e) {

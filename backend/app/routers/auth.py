@@ -583,6 +583,10 @@ def login(request: Request, body: schemas.LoginRequest, db: Session = Depends(ge
         verify_password(body.password, _DUMMY_PASSWORD_HASH)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Invalid email or password")
+    # RLS: from here on every read/write is tenant-scoped (user_roles,
+    # refresh_tokens, audit_logs policies bind under the restricted
+    # app role), so set the tenant context before touching them.
+    _set_tenant_context(db, user.tenant_id)
     if user.locked_until is not None:
         locked_until = user.locked_until
         if locked_until.tzinfo is None:
@@ -658,6 +662,7 @@ def mfa_verify(request: Request, body: schemas.MfaVerifyRequest, db: Session = D
     user = db.query(models.User).filter(models.User.id == payload["sub"]).first()
     if user is None or user.tenant_id != payload["tenant_id"]:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid MFA session")
+    _set_tenant_context(db, user.tenant_id)
     role_names = _role_names(db, user)
     if not user.mfa_enabled:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "MFA is not enabled for this account")
@@ -675,6 +680,7 @@ def refresh(request: Request, body: schemas.RefreshRequest, db: Session = Depend
     row, status_ = verify_refresh_token(db, body.refresh_token)
     if status_ == "reuse" and row is not None:
         # Token-theft signal: the presented token was already rotated.
+        _set_tenant_context(db, row.tenant_id)
         revoke_refresh_token_family(db, row.family_id)
         write_audit(db, tenant_id=row.tenant_id, action="auth.refresh_reuse",
                     resource_type="user", resource_id=row.user_id,
@@ -684,6 +690,7 @@ def refresh(request: Request, body: schemas.RefreshRequest, db: Session = Depend
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token revoked")
     if status_ != "ok" or row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+    _set_tenant_context(db, row.tenant_id)
     user = db.query(models.User).filter(models.User.id == row.user_id).first()
     if (user is None or not user.is_active or not user.is_verified
             or user.deleted_at is not None or user.tenant_id != row.tenant_id):
@@ -716,6 +723,7 @@ def logout(request: Request, body: schemas.LogoutRequest | None = None,
     if body is not None and body.refresh_token:
         row, status_ = verify_refresh_token(db, body.refresh_token)
         if row is not None and status_ in ("ok", "revoked"):
+            _set_tenant_context(db, row.tenant_id)
             row.revoked_at = datetime.now(timezone.utc)
             db.add(row)
             db.commit()
@@ -723,6 +731,7 @@ def logout(request: Request, body: schemas.LogoutRequest | None = None,
         caller = user_from_bearer(request)
         if caller is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+        _set_tenant_context(db, caller.tenant_id)
         revoke_all_refresh_tokens(db, caller.id)
         db.commit()
     return {"detail": "Logged out"}

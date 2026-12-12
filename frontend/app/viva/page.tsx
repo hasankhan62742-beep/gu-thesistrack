@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Shell from "@/components/Shell";
 import { isLiveBackend } from "@/lib/api-client";
+import { VivaLive } from "@/components/LiveWorkspaces";
 import { useStore, visibleCases, can } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied, LiveEmpty } from "@/components/ui";
 import { Mic } from "lucide-react";
@@ -44,8 +45,7 @@ export default function VivaPage() {
   if (isLiveBackend) {
     return (
       <Shell>
-        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Viva Voce</h1>
-        <div className="mt-5"><LiveEmpty title="No records yet" sub="Viva schedules will appear here once they are created in the live system." /></div>
+        <VivaLive />
       </Shell>
     );
   }

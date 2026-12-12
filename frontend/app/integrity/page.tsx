@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
 import { analyzeIntegrity, parseBibliography, INTEGRITY_BODY_SAMPLE, INTEGRITY_REFS_SAMPLE, type IntegrityReport } from "@/lib/integrity";
-import { Card, CardHeader, Btn, Badge, Field, inputCls } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Loading } from "@/components/ui";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { Fingerprint, Upload, AlertTriangle, Info } from "lucide-react";
 
 export default function IntegrityPage() {
@@ -14,15 +15,32 @@ export default function IntegrityPage() {
   const [report, setReport] = useState<IntegrityReport | null>(null);
   const [msg, setMsg] = useState("");
 
-  const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
+  const [caseIdRaw, setCaseId] = useState("");
+  const caseId = caseIdRaw || cases[0]?.id || "";
+  const roles = store.user?.roles ?? [store.user?.role ?? ""];
+  const canRecord = roles.some((r) => ["coordinator", "university_admin", "oric_admin", "super_admin"].includes(r));
+  const [liveReports, setLiveReports] = useState<Awaited<ReturnType<typeof api.listSimilarityReports>> | null>(null);
+  const [busy, setBusy] = useState("");
+  const loadReports = async () => { try { setLiveReports(await api.listSimilarityReports()); } catch { setLiveReports([]); } };
+  useEffect(() => { if (isLiveBackend) void loadReports(); }, []);
   const [provider, setProvider] = useState("Uploaded report (provider name)");
   const [percent, setPercent] = useState(12);
   const [simDate, setSimDate] = useState("");
   const [officer, setOfficer] = useState("");
   const [decision, setDecision] = useState("under_review");
 
-  const run = () => {
+  const run = async () => {
     if (!refs.trim()) { setMsg("Paste or upload a bibliography (reference list) first."); return; }
+    if (isLiveBackend) {
+      if (!caseId) { setMsg("Choose a case in the similarity section first — the live analysis runs against a real case."); return; }
+      setBusy("analyze");
+      try {
+        const rep = await api.analyzeIntegrity(caseId, body, refs) as IntegrityReport;
+        setReport(rep); setMsg("");
+      } catch (e) { setMsg(e instanceof Error ? e.message : "Integrity analysis failed."); }
+      finally { setBusy(""); }
+      return;
+    }
     const rep = analyzeIntegrity(body, refs);
     setReport(rep);
     store.logAudit("integrity_analysis", `Integrity analysis: ${rep.citationsParsed} references parsed, ${rep.inTextCitations} in-text citations, ${rep.duplicates} duplicate(s), ${rep.flags.length} flag(s). Flags are assistance only, not misconduct findings.`);
@@ -36,9 +54,20 @@ export default function IntegrityPage() {
     setMsg(`Loaded ${f.name}.`);
   };
 
-  const saveSimilarity = (e: React.FormEvent) => {
+  const saveSimilarity = async (e: React.FormEvent) => {
     e.preventDefault();
     const c = cases.find((x) => x.id === caseId);
+    if (isLiveBackend) {
+      if (!c || !simDate) { setMsg("Choose a case and a report date."); return; }
+      setBusy("similarity");
+      try {
+        await api.recordSimilarityReport(c.id, provider.trim(), percent, simDate);
+        await loadReports();
+        setMsg(`Similarity report recorded for ${c.caseRef}: ${provider.trim()}, ${percent}%, ${simDate}. Uploaded report only — NOT a Turnitin run. A coordinator records the review decision below.`);
+      } catch (err) { setMsg(err instanceof Error ? err.message : "Could not record the report."); }
+      finally { setBusy(""); }
+      return;
+    }
     if (!c || !simDate || !officer.trim()) { setMsg("Choose a case, a report date and the reviewing officer."); return; }
     store.addSimilarityReport({ caseId: c.id, caseRef: c.caseRef, provider: provider.trim(), percent, date: simDate, officer: officer.trim(), decision });
     setMsg(`Similarity report recorded for ${c.caseRef}: ${provider.trim()}, ${percent}%, ${simDate}, reviewed by ${officer.trim()}. This is an uploaded report — it is NOT a Turnitin run.`);
@@ -77,7 +106,7 @@ export default function IntegrityPage() {
 
       <div className="mt-4 flex flex-wrap gap-2">
         <Btn variant="secondary" onClick={() => { setBody(INTEGRITY_BODY_SAMPLE); setRefs(INTEGRITY_REFS_SAMPLE); }}>Load sample with known issues</Btn>
-        <Btn onClick={run}><Fingerprint className="h-4 w-4" /> Analyze integrity</Btn>
+        <Btn onClick={run} disabled={busy === "analyze"}><Fingerprint className="h-4 w-4" /> {busy === "analyze" ? "Analyzing…" : "Analyze integrity"}</Btn>
       </div>
 
       {report ? (
@@ -135,8 +164,36 @@ export default function IntegrityPage() {
               <option value="under_review">Under review</option><option value="accepted">Accepted</option><option value="revision_required">Revision required</option><option value="rejected">Rejected</option>
             </select>
           </Field>
-          <div className="flex items-end"><Btn type="submit">Record uploaded report</Btn></div>
+          <div className="flex items-end"><Btn type="submit" disabled={busy === "similarity" || (isLiveBackend && !canRecord)}>{busy === "similarity" ? "Recording…" : "Record uploaded report"}</Btn></div>
+          {isLiveBackend && !canRecord ? <p className="text-xs text-muted md:col-span-3">Only a coordinator, ORIC admin or university admin records similarity reports.</p> : null}
         </form>
+        {isLiveBackend ? (
+          liveReports === null ? <div className="px-5"><Loading label="Loading similarity reports…" /></div> : (
+          <ul className="divide-y divide-slate-100 px-5">
+            {liveReports.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <div>
+                  <span className="font-medium text-navy-900">{r.case_ref ?? "Case"} — {r.provider}, {r.similarity_percent}%</span>{" "}
+                  <Badge tone={r.review_decision === "accepted" ? "green" : r.review_decision === "rejected" ? "red" : "amber"}>{r.review_decision.replace(/_/g, " ")}</Badge>
+                  <span className="block text-xs text-muted">Report date {r.report_date ?? "—"} · Reviewing officer {r.reviewing_officer ?? "—"} · Uploaded report only, NOT a Turnitin run.</span>
+                </div>
+                {canRecord ? (
+                  <select className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs" value={r.review_decision} disabled={busy === r.id}
+                    onChange={async (e) => {
+                      setBusy(r.id);
+                      try { await api.reviewSimilarityReport(r.id, e.target.value); await loadReports(); setMsg("Review decision recorded and audit-logged."); }
+                      catch (err) { setMsg(err instanceof Error ? err.message : "Could not record decision."); }
+                      finally { setBusy(""); }
+                    }}>
+                    <option value="pending">Pending</option><option value="accepted">Accepted</option>
+                    <option value="revision_required">Revision required</option><option value="rejected">Rejected</option>
+                  </select>
+                ) : null}
+              </li>
+            ))}
+            {liveReports.length === 0 ? <li className="py-4 text-sm text-muted">No similarity reports recorded yet.</li> : null}
+          </ul>)
+        ) : (
         <ul className="divide-y divide-slate-100 px-5">
           {store.similarityReports.map((r) => (
             <li key={r.id} className="py-3 text-sm">
@@ -146,7 +203,7 @@ export default function IntegrityPage() {
             </li>
           ))}
           {store.similarityReports.length === 0 ? <li className="py-4 text-sm text-muted">No similarity reports recorded yet.</li> : null}
-        </ul>
+        </ul>)}
       </Card>
     </Shell>
   );

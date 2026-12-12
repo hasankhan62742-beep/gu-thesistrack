@@ -4,17 +4,35 @@ import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, can } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied } from "@/components/ui";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { CheckCircle2, RotateCcw } from "lucide-react";
 
 export default function SupervisorPage() {
   const store = useStore();
   const cases = visibleCases(store);
-  const isSupervisor = store.user?.role === "supervisor" || store.user?.role === "co_supervisor";
-  const pending = store.submissions.filter((s) => cases.some((c) => c.id === s.caseId) && (s.status === "submitted" || s.status === "under_review"));
+  const roles = store.user?.roles ?? [store.user?.role ?? ""];
+  const isSupervisor = roles.includes("supervisor") || roles.includes("co_supervisor");
+  const pending = isLiveBackend
+    ? store.liveSubmissions.filter((s) => s.status === "submitted").map((s) => ({
+        id: s.id, kind: s.kind, title: s.file_name ?? s.kind, status: s.status,
+        caseRef: s.case_ref ?? "", submittedAt: s.submitted_at ?? "", submittedBy: s.submitted_by_name ?? "",
+      }))
+    : store.submissions.filter((s) => cases.some((c) => c.id === s.caseId) && (s.status === "submitted" || s.status === "under_review"));
   const [note, setNote] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
 
-  const review = (id: string, status: "approved" | "revision_requested") => {
+  const [busy, setBusy] = useState("");
+  const review = async (id: string, status: "approved" | "revision_requested") => {
+    if (isLiveBackend) {
+      setBusy(id);
+      try {
+        await api.reviewSubmission(id, status === "approved" ? "accept" : "return", note[id] ?? "");
+        await store.syncLiveData();
+        setMsg(`Submission ${status === "approved" ? "accepted" : "returned with remarks"}. Reviewer, timestamp and note recorded in the live database.`);
+      } catch (e) { setMsg(e instanceof Error ? e.message : "Could not review the submission."); }
+      finally { setBusy(""); }
+      return;
+    }
     if (!can(store, "supervisor_review")) {
       store.deny("supervisor_review", `Role ${store.user?.roleLabel} cannot review submissions.`, store.submissions.find((s) => s.id === id)?.caseRef);
       setMsg("Permission denied: only a Supervisor or Co-Supervisor can review. The attempt was written to the audit log.");
@@ -57,8 +75,8 @@ export default function SupervisorPage() {
                 <p className="text-xs text-muted">{s.caseRef} · Submitted {s.submittedAt.slice(0, 10)} by {s.submittedBy}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <input className={`${inputCls} max-w-xs`} placeholder="Review note" value={note[s.id] ?? ""} onChange={(e) => setNote({ ...note, [s.id]: e.target.value })} />
-                  <Btn variant="secondary" onClick={() => review(s.id, "approved")}><CheckCircle2 className="h-4 w-4" /> Approve</Btn>
-                  <Btn variant="secondary" onClick={() => review(s.id, "revision_requested")}><RotateCcw className="h-4 w-4" /> Request revision</Btn>
+                  <Btn variant="secondary" disabled={busy === s.id} onClick={() => review(s.id, "approved")}><CheckCircle2 className="h-4 w-4" /> Approve</Btn>
+                  <Btn variant="secondary" disabled={busy === s.id} onClick={() => review(s.id, "revision_requested")}><RotateCcw className="h-4 w-4" /> Request revision</Btn>
                 </div>
               </li>
             ))}

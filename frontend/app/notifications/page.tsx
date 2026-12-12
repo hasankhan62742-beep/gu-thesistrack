@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
-import { isLiveBackend } from "@/lib/api-client";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { useStore } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
 import { Bell, Mail, MessageCircle, AlertTriangle } from "lucide-react";
@@ -14,6 +14,15 @@ export default function NotificationsPage() {
   const [simTitle, setSimTitle] = useState("");
   const [simBody, setSimBody] = useState("");
 
+  const roles = store.user?.roles ?? [store.user?.role ?? ""];
+  const isAdmin = roles.some((r) => ["university_admin", "super_admin"].includes(r));
+  const canViewEscalation = roles.some((r) => ["university_admin", "super_admin", "coordinator", "basr_director"].includes(r));
+  const [esc, setEsc] = useState<Record<string, number> | null>(null);
+  const [escMsg, setEscMsg] = useState("");
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    if (isLiveBackend && canViewEscalation) api.getEscalation().then(setEsc).catch(() => setEsc(null));
+  }, [canViewEscalation]);
   const list = store.notifications.filter((n) => filter === "all" ? true : filter === "unread" ? !n.read : n.channel === filter);
   const unread = store.notifications.filter((n) => !n.read).length;
 
@@ -33,7 +42,7 @@ export default function NotificationsPage() {
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">Notifications</h1>
           <p className="mt-1 text-sm text-muted">{unread} unread · {isLiveBackend ? "In-app notifications from the live system. WhatsApp is not configured yet; email is used for account verification." : "Demo notifications stored in this browser. Nothing is sent."}</p>
         </div>
-        <Btn variant="secondary" onClick={() => store.markAllNotificationsRead()}>Mark all as read</Btn>
+        <Btn variant="secondary" disabled={busy === "all"} onClick={async () => { setBusy("all"); await store.markAllNotificationsRead(); setBusy(""); }}>{busy === "all" ? "Marking…" : "Mark all as read"}</Btn>
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-3">
@@ -52,7 +61,7 @@ export default function NotificationsPage() {
                     <p className="text-sm text-slate-600">{n.body}</p>
                     <p className="text-xs text-slate-400">{n.caseRef ?? ""} · {n.eventType} · {n.channel} · {n.createdAt.slice(0, 16).replace("T", " ")}</p>
                   </div>
-                  {!n.read ? <button onClick={() => store.markNotificationRead(n.id)} className="shrink-0 text-xs font-medium text-emerald-700 hover:underline">Mark read</button> : null}
+                  {!n.read ? <button disabled={busy === n.id} onClick={async () => { setBusy(n.id); await store.markNotificationRead(n.id); setBusy(""); }} className="shrink-0 text-xs font-medium text-emerald-700 hover:underline">Mark read</button> : null}
                 </li>
               ))}
               {list.length === 0 ? <li className="py-4"><Empty title="No notifications match" sub="Try a different filter." /></li> : null}
@@ -81,17 +90,34 @@ export default function NotificationsPage() {
           </Card>
           ) : null}
 
+          {(!isLiveBackend || canViewEscalation) ? (
           <Card>
-            <CardHeader title="Escalation rules" sub="Configurable thresholds (days)" />
+            <CardHeader title="Escalation rules" sub={isLiveBackend ? (isAdmin ? "Saved thresholds (days) — changes are audit-logged" : "Saved thresholds (days) — admin-controlled") : "Configurable thresholds (days)"} />
             <div className="space-y-3 px-5 py-4">
-              {(["supervisorReviewDays", "basrQueueDays", "vivaSchedulingDays", "deadlineWarningDays"] as const).map((k) => (
-                <Field key={k} label={k === "supervisorReviewDays" ? "Supervisor review SLA" : k === "basrQueueDays" ? "BASR queue escalation" : k === "vivaSchedulingDays" ? "Viva scheduling SLA" : "Deadline warning window"}>
-                  <input className={inputCls} type="number" min={1} value={store.escalation[k]} onChange={(e) => store.updateEscalation({ [k]: Math.max(1, Number(e.target.value)) })} />
+              {([["supervisorReviewDays", "supervisor_review_days", "Supervisor review SLA"], ["basrQueueDays", "basr_queue_days", "BASR queue escalation"], ["vivaSchedulingDays", "viva_scheduling_days", "Viva scheduling SLA"], ["deadlineWarningDays", "deadline_warning_days", "Deadline warning window"]] as const).map(([k, apiKey, label]) => (
+                <Field key={k} label={label}>
+                  <input className={inputCls} type="number" min={1} disabled={isLiveBackend && !isAdmin}
+                    value={isLiveBackend ? (esc?.[apiKey] ?? "") : store.escalation[k]}
+                    onChange={(e) => {
+                      const v = Math.max(1, Number(e.target.value));
+                      if (isLiveBackend) setEsc({ ...(esc ?? {}), [apiKey]: v });
+                      else store.updateEscalation({ [k]: v });
+                    }} />
                 </Field>
               ))}
-              <p className="text-xs text-muted">When a stage exceeds its SLA, the case is flagged in the BASR queue and an in-app notification is recorded.</p>
+              {isLiveBackend && isAdmin ? (
+                <Btn disabled={busy === "esc" || !esc} onClick={async () => {
+                  setBusy("esc"); setEscMsg("");
+                  try { setEsc(await api.updateEscalation(esc ?? {})); setEscMsg("Escalation thresholds saved and audit-logged."); }
+                  catch (e) { setEscMsg(e instanceof Error ? e.message : "Could not save thresholds."); }
+                  finally { setBusy(""); }
+                }}>{busy === "esc" ? "Saving…" : "Save thresholds"}</Btn>
+              ) : null}
+              {escMsg ? <p className="text-sm text-emerald-700">{escMsg}</p> : null}
+              <p className="text-xs text-muted">Thresholds flag overdue stages (for example in the BASR queue days-pending view). They do not send messages by themselves.</p>
             </div>
           </Card>
+          ) : null}
         </div>
       </div>
     </Shell>

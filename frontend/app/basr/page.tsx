@@ -71,7 +71,7 @@ export default function BasrPage() {
         <ul className="divide-y divide-slate-100 px-5">
           {queue.map((c) => {
             const st = stageOf(store, c.currentStageId);
-            const daysPending = Math.max(0, (st?.slaDays ?? 0) - 3);
+            const daysPending = c.stageEnteredAt ? Math.max(0, Math.floor((Date.now() - new Date(c.stageEnteredAt).getTime()) / 86400000)) : 0;
             return (
               <li key={c.id} className="py-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">

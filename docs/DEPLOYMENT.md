@@ -52,3 +52,27 @@ run for those features to work live.
 Build the Next.js app per `frontend/ARCHITECTURE.md`, point
 `NEXT_PUBLIC_API_URL` at this API, and deploy it separately (Vercel or the
 same host behind the proxy). The demo artifact is a static preview only.
+
+## 7. Migration 0012 + seal + RLS app-role switch-over (12 Dec 2026)
+After this code deploys, in order:
+1. Supabase SQL Editor (project `thesistrack`): run
+   `db/migrations/0012_examination_seal_rls.sql` whole, once (idempotent).
+   Verify: `SELECT tablename FROM pg_tables WHERE schemaname='public'
+   AND rowsecurity=false;` returns 0 rows.
+2. Render env: set `SEAL_HMAC_KEY` to a long random value (dashboard
+   only, never in the repo). Until set, BASR/viva records show
+   "seal not configured" honestly; records sealed later chain from the
+   first sealed record. Rotating the key makes older seals unverifiable
+   — do not rotate without a plan.
+3. RLS app role: in the SQL Editor set a password for the restricted
+   role (never in chat/repo): `ALTER ROLE thesistrack_app PASSWORD
+   '<generated>';` Then on Render update `DATABASE_URL`: username
+   `thesistrack_app.vezslvrrsrpcqruizwhk` on the pooler host, new
+   password. Redeploy, then verify: `/health` ok, admin login works,
+   one write (e.g. a case comment) succeeds, refresh-token rotation
+   works. The app code works under both the old `postgres` connection
+   and `thesistrack_app`; only the latter actually enforces RLS.
+4. Notification email: flip `NOTIFICATION_MODE=live` on Render only
+   deliberately, then drain once from Admin → Integrations → outbox
+   with one test message. Notification email shares the Resend daily
+   quota with verification codes (outreach cap 80/day, ≥20 reserved).

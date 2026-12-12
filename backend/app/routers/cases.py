@@ -26,13 +26,14 @@ def _case_out(db: Session, r: models.ResearchCase) -> schemas.CaseOut:
     order = stage_order_of(r)
     student = db.query(models.ResearchStudent).filter(
         models.ResearchStudent.id == r.student_id).first()
-    student_name = registration_no = department_id = department_name = None
+    student_name = student_email = registration_no = department_id = department_name = None
     if student:
         registration_no = student.registration_no
         department_id = student.department_id
         su = db.query(models.User).filter(
             models.User.id == student.user_id).first()
         student_name = su.full_name if su else None
+        student_email = su.email if su else None
         dept = db.query(models.Department).filter(
             models.Department.id == student.department_id).first()
         department_name = dept.name if dept else None
@@ -61,7 +62,7 @@ def _case_out(db: Session, r: models.ResearchCase) -> schemas.CaseOut:
         is_demo=bool(r.is_demo), supervisor_id=r.supervisor_id,
         co_supervisor_id=r.co_supervisor_id,
         research_area=r.research_area, program_level=r.program_level,
-        student_name=student_name,
+        student_name=student_name, student_email=student_email,
         registration_no=registration_no, supervisor_name=supervisor_name,
         co_supervisor_name=co_supervisor_name,
         department_id=department_id, department_name=department_name,

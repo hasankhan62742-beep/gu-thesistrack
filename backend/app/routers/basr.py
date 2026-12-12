@@ -30,6 +30,7 @@ from ..auth import (
 from ..capabilities import compute_basr_decision_capabilities
 from ..database import get_db
 from .. import models, schemas
+from ..services import seal as seal_svc
 from ..services import workflow as wf
 from ..services.transitions import (
     BASR_STAGE_ORDERS, DECIDABLE_STATUSES, apply_stage_move,
@@ -58,6 +59,12 @@ def _assert_decision_read(db: Session, user: CurrentUser, d: models.BasrDecision
     assert_case_access(user, case, db)
 
 
+def _seal_fields(db: Session, d: models.BasrDecision) -> dict:
+    st = seal_svc.seal_status(db, d.tenant_id, "basr_decision", d.id)
+    return {"seal_configured": st["configured"], "sealed": st["sealed"],
+            "seal": st["seal"], "sealed_at": st["sealed_at"]}
+
+
 def _decision_out(db: Session, d: models.BasrDecision) -> schemas.BasrDecisionOut:
     case = db.query(models.ResearchCase).filter(
         models.ResearchCase.id == d.case_id).first()
@@ -75,7 +82,8 @@ def _decision_out(db: Session, d: models.BasrDecision) -> schemas.BasrDecisionOu
         decision_maker=d.decision_maker, remarks=d.remarks,
         conditions=getattr(d, "conditions", None),
         current_stage_order=stage_order_of(case) if case else None,
-        current_status=case.current_status if case else None)
+        current_status=case.current_status if case else None,
+        **_seal_fields(db, d))
 
 
 @router.get("/queue", response_model=list[schemas.BasrQueueItemOut])
@@ -224,6 +232,14 @@ def record_decision(body: schemas.BasrDecisionCreate,
         remarks=remarks, conditions=conditions)
     db.add(d)
     db.flush()
+    # HMAC tamper-evidence seal (only when SEAL_HMAC_KEY is set;
+    # otherwise no seal row and the UI says so honestly).
+    seal_svc.seal_record(
+        db, tenant_id=user.tenant_id, case=case,
+        record_type="basr_decision", record_id=d.id,
+        outcome=d.decision_type, maker=user.email,
+        reference=approval_ref, timestamp=decision_date.isoformat(),
+        sealed_by=user.id)
     case.basr_ref = approval_ref
     label = body.decision_type.replace("_", " ")
     # Workflow effects (human decision only — never auto).
@@ -302,3 +318,141 @@ def list_meetings(db: Session = Depends(get_db),
                   user: CurrentUser = Depends(require_roles(*_QUEUE_ROLES))):
     rows = db.query(models.BasrMeeting).filter(models.BasrMeeting.tenant_id == user.tenant_id).all()
     return [{"id": r.id, "meeting_ref": r.meeting_ref, "meeting_date": str(r.meeting_date), "status": r.status} for r in rows]
+
+
+@router.get("/decisions/{decision_id}/verify-seal",
+            response_model=schemas.SealVerifyOut)
+def verify_decision_seal(decision_id: str, db: Session = Depends(get_db),
+                         user: CurrentUser = Depends(require_roles(
+                             "basr_director", "coordinator", "hod", "dean",
+                             "coe_staff", "university_admin", "super_admin"))):
+    """Recompute the decision's HMAC seal (staff only). Tamper-evidence,
+    not a legal signature."""
+    d = db.query(models.BasrDecision).filter(
+        models.BasrDecision.id == decision_id).first()
+    if not d:
+        raise HTTPException(404, "Decision not found")
+    assert_same_tenant(user, d.tenant_id)
+    case = db.query(models.ResearchCase).filter(
+        models.ResearchCase.id == d.case_id).first()
+    return seal_svc.verify_seal(
+        db, tenant_id=user.tenant_id, case=case,
+        record_type="basr_decision", record_id=d.id,
+        outcome=d.decision_type, maker=d.decision_maker,
+        reference=d.approval_ref, timestamp=d.decision_date.isoformat())
+
+
+# --- meetings + agenda (real records) ----------------------------------------
+def _meeting_out(db: Session, m: models.BasrMeeting) -> schemas.BasrMeetingOut:
+    agenda = []
+    for item in db.query(models.BasrAgendaItem).filter(
+            models.BasrAgendaItem.meeting_id == m.id,
+            models.BasrAgendaItem.tenant_id == m.tenant_id).order_by(
+            models.BasrAgendaItem.agenda_no).all():
+        case = db.query(models.ResearchCase).filter(
+            models.ResearchCase.id == item.case_id).first()
+        agenda.append({
+            "id": item.id, "case_id": item.case_id,
+            "case_ref": case.case_ref if case else None,
+            "case_title": case.title if case else None,
+            "agenda_no": item.agenda_no, "item_type": item.item_type,
+            "status": item.status})
+    return schemas.BasrMeetingOut(
+        id=m.id, meeting_ref=m.meeting_ref, meeting_date=m.meeting_date,
+        venue=m.venue, chairperson=m.chairperson, status=m.status,
+        agenda=agenda)
+
+
+@router.get("/meetings/full", response_model=list[schemas.BasrMeetingOut])
+def list_meetings_full(db: Session = Depends(get_db),
+                       user: CurrentUser = Depends(require_roles(*_QUEUE_ROLES))):
+    rows = (db.query(models.BasrMeeting)
+            .filter(models.BasrMeeting.tenant_id == user.tenant_id)
+            .order_by(models.BasrMeeting.meeting_date.desc()).all())
+    return [_meeting_out(db, m) for m in rows]
+
+
+@router.post("/meetings", response_model=schemas.BasrMeetingOut, status_code=201)
+def create_meeting(body: schemas.BasrMeetingCreate, db: Session = Depends(get_db),
+                   user: CurrentUser = Depends(require_roles(*_DECIDE_ROLES))):
+    count = db.query(models.BasrMeeting).filter(
+        models.BasrMeeting.tenant_id == user.tenant_id).count()
+    ref = f"GU-BASR-MTG/{body.meeting_date.year}/{count + 1:03d}"
+    while db.query(models.BasrMeeting).filter(
+            models.BasrMeeting.tenant_id == user.tenant_id,
+            models.BasrMeeting.meeting_ref == ref).first():
+        count += 1
+        ref = f"GU-BASR-MTG/{body.meeting_date.year}/{count + 1:03d}"
+    m = models.BasrMeeting(
+        tenant_id=user.tenant_id, meeting_ref=ref,
+        meeting_date=body.meeting_date, venue=body.venue,
+        chairperson=body.chairperson, status="scheduled")
+    db.add(m)
+    db.flush()
+    db.add(models.AuditLog(
+        tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
+        action="basr.meeting_created", resource_type="basr_meeting",
+        resource_id=m.id,
+        details=f"BASR meeting {ref} scheduled for {body.meeting_date} by {user.email}"))
+    db.commit()
+    db.refresh(m)
+    return _meeting_out(db, m)
+
+
+@router.post("/meetings/{meeting_id}/agenda",
+             response_model=schemas.BasrMeetingOut, status_code=201)
+def add_agenda_item(meeting_id: str, body: schemas.BasrAgendaCreate,
+                    db: Session = Depends(get_db),
+                    user: CurrentUser = Depends(require_roles(*_DECIDE_ROLES))):
+    m = db.query(models.BasrMeeting).filter(
+        models.BasrMeeting.id == meeting_id).first()
+    if not m:
+        raise HTTPException(404, "Meeting not found")
+    assert_same_tenant(user, m.tenant_id)
+    case = db.query(models.ResearchCase).filter(
+        models.ResearchCase.id == body.case_id,
+        models.ResearchCase.tenant_id == user.tenant_id,
+        models.ResearchCase.deleted_at.is_(None)).first()
+    if not case:
+        raise HTTPException(422, "case_id does not exist in this tenant")
+    existing = db.query(models.BasrAgendaItem).filter(
+        models.BasrAgendaItem.meeting_id == m.id,
+        models.BasrAgendaItem.case_id == case.id).first()
+    if existing:
+        raise HTTPException(409, f"{case.case_ref} is already on this agenda.")
+    agenda_no = db.query(models.BasrAgendaItem).filter(
+        models.BasrAgendaItem.meeting_id == m.id).count() + 1
+    item = models.BasrAgendaItem(
+        tenant_id=user.tenant_id, meeting_id=m.id, case_id=case.id,
+        agenda_no=agenda_no, item_type=body.item_type, status="pending")
+    db.add(item)
+    db.flush()
+    db.add(models.AuditLog(
+        tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
+        action="basr.agenda_added", resource_type="basr_meeting",
+        resource_id=m.id,
+        details=f"{case.case_ref} added to {m.meeting_ref} agenda as item {agenda_no}"))
+    db.commit()
+    db.refresh(m)
+    return _meeting_out(db, m)
+
+
+@router.patch("/meetings/{meeting_id}", response_model=schemas.BasrMeetingOut)
+def update_meeting(meeting_id: str, status: str, db: Session = Depends(get_db),
+                   user: CurrentUser = Depends(require_roles(*_DECIDE_ROLES))):
+    if status not in ("scheduled", "held", "cancelled"):
+        raise HTTPException(422, "Status must be scheduled, held or cancelled.")
+    m = db.query(models.BasrMeeting).filter(
+        models.BasrMeeting.id == meeting_id).first()
+    if not m:
+        raise HTTPException(404, "Meeting not found")
+    assert_same_tenant(user, m.tenant_id)
+    m.status = status
+    db.add(models.AuditLog(
+        tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
+        action="basr.meeting_status", resource_type="basr_meeting",
+        resource_id=m.id,
+        details=f"BASR meeting {m.meeting_ref} marked {status} by {user.email}"))
+    db.commit()
+    db.refresh(m)
+    return _meeting_out(db, m)

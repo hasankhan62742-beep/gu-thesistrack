@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Shell from "@/components/Shell";
 import { isLiveBackend } from "@/lib/api-client";
+import { SubmissionsLive } from "@/components/LiveWorkspaces";
 import { useStore, visibleCases, can } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied , LiveEmpty } from "@/components/ui";
 import { Send, CheckCircle2, RotateCcw } from "lucide-react";
@@ -46,8 +47,7 @@ export default function SubmissionsPage() {
   if (isLiveBackend) {
     return (
       <Shell>
-        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Thesis Submissions</h1>
-        <div className="mt-5"><LiveEmpty title="No submissions yet" sub="Synopsis and thesis submissions will appear here once they are created in the live system. Document upload is available in the Document Center." /></div>
+        <SubmissionsLive />
       </Shell>
     );
   }

@@ -39,3 +39,5 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         value: thesistrack-docs
+      - key: SEAL_HMAC_KEY
+        sync: false

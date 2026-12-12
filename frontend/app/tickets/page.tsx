@@ -1,9 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
-import { isLiveBackend } from "@/lib/api-client";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { LifeBuoy, MessageSquare } from "lucide-react";
 
 export default function TicketsPage() {
@@ -15,6 +15,21 @@ export default function TicketsPage() {
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
+  const [priority, setPriority] = useState("normal");
+  const [busy, setBusy] = useState("");
+  const [liveReplies, setLiveReplies] = useState<Record<string, { id: string; author_name: string | null; body: string; created_at: string | null }[]>>({});
+  const roles = store.user?.roles ?? [store.user?.role ?? ""];
+  const isStaff = roles.some((r) => ["super_admin", "university_admin", "coordinator", "oric_admin", "hod", "dean"].includes(r));
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    store.tickets.forEach((t) => {
+      if (liveReplies[t.id]) return;
+      api.listTicketReplies(t.id)
+        .then((rows) => setLiveReplies((prev) => ({ ...prev, [t.id]: rows })))
+        .catch(() => undefined);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.tickets.length]);
 
   const list = store.tickets.filter((t) => filter === "all" || t.status === filter);
 
@@ -22,7 +37,7 @@ export default function TicketsPage() {
     e.preventDefault();
     setMsg(""); setError("");
     if (!subject.trim() || !text.trim()) { setError("Enter a subject and a message."); return; }
-    const r = await store.addTicket(subject.trim(), category, text.trim());
+    const r = await store.addTicket(subject.trim(), isLiveBackend ? priority : category, text.trim());
     if (!r.ok) { setError(r.error ?? "Could not create the ticket."); return; }
     setMsg(`Ticket “${subject.trim()}” created and listed below.`);
     setSubject(""); setText("");
@@ -40,11 +55,20 @@ export default function TicketsPage() {
           <CardHeader title="New ticket" sub="Describe the issue — it is stored on the live API" />
           <form onSubmit={create} className="space-y-4 px-5 py-4">
             <Field label="Subject"><input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. I cannot upload my synopsis" /></Field>
-            <Field label="Category">
-              <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
-                {["General", "Documents", "Submissions", "BASR", "Viva", "Account / Access", "Other"].map((c) => <option key={c}>{c}</option>)}
-              </select>
-            </Field>
+            {isLiveBackend ? (
+              <Field label="Priority">
+                <select className={inputCls} value={priority} onChange={(e) => setPriority(e.target.value)}>
+                  <option value="low">Low</option><option value="normal">Normal</option>
+                  <option value="high">High</option><option value="urgent">Urgent</option>
+                </select>
+              </Field>
+            ) : (
+              <Field label="Category">
+                <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
+                  {["General", "Documents", "Submissions", "BASR", "Viva", "Account / Access", "Other"].map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </Field>
+            )}
             <Field label="Message"><textarea className={inputCls} rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="Describe the issue…" /></Field>
             <Btn type="submit"><LifeBuoy className="h-4 w-4" /> Create ticket</Btn>
           </form>
@@ -70,8 +94,42 @@ export default function TicketsPage() {
                       <span><span className="font-medium text-navy-900">{m.by}</span> <span className="text-xs text-slate-400">{m.at.slice(0, 16).replace("T", " ")}</span><span className="block text-slate-700">{m.text}</span></span>
                     </li>
                   ))}
+                  {isLiveBackend ? (liveReplies[t.id] ?? []).map((m) => (
+                    <li key={m.id} className="flex gap-2 text-sm">
+                      <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                      <span><span className="font-medium text-navy-900">{m.author_name ?? "Account holder"}</span> <span className="text-xs text-slate-400">{(m.created_at ?? "").slice(0, 16).replace("T", " ")}</span><span className="block text-slate-700">{m.body}</span></span>
+                    </li>
+                  )) : null}
                 </ul>
-                {!isLiveBackend ? (
+                {isLiveBackend ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <input className={`${inputCls} max-w-xs`} placeholder="Reply…" value={reply[t.id] ?? ""} onChange={(e) => setReply({ ...reply, [t.id]: e.target.value })} />
+                  <Btn variant="secondary" disabled={busy === t.id || !reply[t.id]?.trim()} onClick={async () => {
+                    setBusy(t.id); setError("");
+                    try {
+                      await api.addTicketReply(t.id, reply[t.id].trim());
+                      setReply({ ...reply, [t.id]: "" });
+                      setLiveReplies({ ...liveReplies, [t.id]: await api.listTicketReplies(t.id) });
+                      setMsg("Reply posted. The other party was notified in-app.");
+                    } catch (e) { setError(e instanceof Error ? e.message : "Could not post reply."); }
+                    finally { setBusy(""); }
+                  }}>{busy === t.id ? "Posting…" : "Reply"}</Btn>
+                  {isStaff ? (
+                    <select className="rounded-lg border border-slate-300 px-2 py-2 text-xs" value={t.status} disabled={busy === `st-${t.id}`}
+                      onChange={async (e) => {
+                        setBusy(`st-${t.id}`); setError("");
+                        try {
+                          await api.updateTicketStatus(t.id, e.target.value === "resolved" ? "resolved" : e.target.value);
+                          await store.syncLiveData();
+                          setMsg("Ticket status updated.");
+                        } catch (err) { setError(err instanceof Error ? err.message : "Could not update status."); }
+                        finally { setBusy(""); }
+                      }}>
+                      <option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option>
+                    </select>
+                  ) : null}
+                </div>
+                ) : !isLiveBackend ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <input className={`${inputCls} max-w-xs`} placeholder="Reply…" value={reply[t.id] ?? ""} onChange={(e) => setReply({ ...reply, [t.id]: e.target.value })} />
                   <Btn variant="secondary" onClick={() => { if (reply[t.id]?.trim()) { store.respondTicket(t.id, reply[t.id].trim()); setReply({ ...reply, [t.id]: "" }); } }}>Reply</Btn>
@@ -79,7 +137,7 @@ export default function TicketsPage() {
                     <option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option>
                   </select>
                 </div>
-                ) : <p className="mt-3 text-xs text-muted">Replies and status changes are being connected in the pilot.</p>}
+) : null}
               </li>
             ))}
             {list.length === 0 ? <li className="py-4"><Empty title="No tickets" sub="Create your first ticket with the form." /></li> : null}

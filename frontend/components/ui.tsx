@@ -88,3 +88,25 @@ export function LiveEmpty({ title, sub }: { title: string; sub?: string }) {
     </div>
   );
 }
+
+/** HMAC seal state for BASR decisions / viva results. Tamper-evidence
+ *  only — never a legal signature. "Sealed" shows only when a seal
+ *  exists; verification is a separate staff action. */
+export function SealBadge({ configured, sealed, verified }: {
+  configured?: boolean; sealed?: boolean; verified?: boolean | null;
+}) {
+  if (!configured) return <Badge tone="slate">Seal not configured</Badge>;
+  if (!sealed) return <Badge tone="amber">Not sealed</Badge>;
+  if (verified === true) return <Badge tone="green">Sealed ✓ verified</Badge>;
+  if (verified === false) return <Badge tone="red">Seal invalid — record changed</Badge>;
+  return <Badge tone="green">Sealed ✓</Badge>;
+}
+
+export function Loading({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="flex items-center gap-2 px-1 py-6 text-sm text-muted" role="status">
+      <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-emerald-700" aria-hidden="true" />
+      {label}
+    </div>
+  );
+}

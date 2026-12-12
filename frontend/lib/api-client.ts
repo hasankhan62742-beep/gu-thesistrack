@@ -98,10 +98,10 @@ export class ApiError extends Error {
     this.detail = detail;
   }
 }
-export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_stage_order: number; current_stage_name: string | null; stage_entered_at: string | null; current_status: string; progress_percent: number; is_demo: boolean; supervisor_id: string | null; co_supervisor_id: string | null; research_area: string | null; program_level: string | null; student_name: string | null; registration_no: string | null; supervisor_name: string | null; co_supervisor_name: string | null; department_id: string | null; department_name: string | null; basr_ref: string | null; }
+export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_stage_order: number; current_stage_name: string | null; stage_entered_at: string | null; current_status: string; progress_percent: number; is_demo: boolean; supervisor_id: string | null; co_supervisor_id: string | null; research_area: string | null; program_level: string | null; student_name: string | null; student_email?: string | null; registration_no: string | null; supervisor_name: string | null; co_supervisor_name: string | null; department_id: string | null; department_name: string | null; basr_ref: string | null; }
 export interface CaseTransitionOut { case: CaseOut; from_stage_order: number; to_stage_order: number; action: string; message: string; }
 export interface CaseCommentOut { id: string; case_id: string; author_id: string; author_name: string | null; author_role: string | null; body: string; created_at: string | null; }
-export interface BasrDecisionOut { id: string; case_id: string; case_ref: string | null; meeting_id: string | null; meeting_ref: string | null; agenda_item_id: string | null; decision_type: string; decision_date: string; approval_ref: string | null; decision_maker: string; remarks: string | null; conditions: string | null; current_stage_order: number | null; current_status: string | null; }
+export interface BasrDecisionOut { id: string; case_id: string; case_ref: string | null; meeting_id: string | null; meeting_ref: string | null; agenda_item_id: string | null; decision_type: string; decision_date: string; approval_ref: string | null; decision_maker: string; remarks: string | null; conditions: string | null; current_stage_order: number | null; current_status: string | null; seal_configured?: boolean; sealed?: boolean; seal?: string | null; sealed_at?: string | null; }
 export interface StageOut { order: number; name: string; sla_days: number; owner_role: string; escalation_role: string; required_documents: string[]; }
 export interface ComplianceResult { rule_id: string; rule_description: string; result: "pass" | "warning" | "fail" | "not_applicable" | "not_configured"; evidence: string; explanation: string; recommendation: string; rule_version: number; }
 export interface ComplianceReport { results: ComplianceResult[]; score_percent: number; passed: number; failed: number; warnings: number; not_configured: number; score_note: string; }
@@ -115,14 +115,24 @@ export interface SupervisorDirectoryEntry { id: string; user_id: string; name: s
 export interface CreateCaseBody { student_id?: string | null; title: string; research_area?: string | null; program_level?: string | null; supervisor_id?: string | null; co_supervisor_id?: string | null; override_duplicate_active?: boolean; }
 export interface ProgressReportOut { id: string; case_id: string; period_label: string; submitted_by: string; content: string; supervisor_feedback: string | null; status: string; submitted_at: string; }
 export interface MeetingOut { id: string; case_id: string; supervisor_id: string; meeting_date: string; mode: string; notes: string | null; next_action: string | null; }
-export interface TicketOut { id: string; ticket_ref: string; user_id: string; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
+export interface TicketOut { id: string; ticket_ref: string; user_id: string; user_name?: string | null; created_at?: string | null; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
 export interface NotificationRow { id: string; user_id: string; case_id: string | null; event_type: string; channel: string; title: string; body: string; status: string; read_at: string | null; created_at: string | null; }
-export interface DocumentOut { id: string; case_id: string; category: string; file_name: string; mime_type: string; file_size_bytes: number; status: string; version: number; uploaded_by: string; uploaded_at: string; }
+export interface DocumentOut { id: string; case_id: string; category: string; file_name: string; mime_type: string; file_size_bytes: number; status: string; version: number; uploaded_by: string; uploaded_by_name?: string | null; uploaded_at: string; }
 export interface UploadSessionOut { id: string; case_id: string; category: string; file_name: string; declared_size_bytes: number; declared_sha256: string; declared_mime_type: string; status: string; received_size_bytes: number | null; received_sha256: string | null; received_mime_type: string | null; verification_errors: string | null; document_id: string | null; expires_at: string; created_at: string; }
 export interface CapabilityAction { action: string; allowed: boolean; reason: string | null; }
 export interface CaseCapabilities { case_id: string; case_ref: string; current_status: string; current_stage_order: number; current_stage_name: string | null; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
 export interface BasrDecisionCapabilities { decision_id: string; case_id: string; decision_type: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
 export interface BasrQueueItem { id: string; case_ref: string; title: string; status: string; current_stage_order: number; current_stage_name: string; student_name: string | null; registration_no: string | null; supervisor_name: string | null; department_name: string | null; stage_entered_at: string | null; days_pending: number; previous_decisions: number; }
+
+export interface ExaminerDirectoryEntry { user_id: string; name: string | null; email: string | null; designation: string | null; department_id: string | null; department_name: string | null; profile_complete: boolean; }
+export interface ExaminerAssignment { id: string; case_id: string; case_ref: string | null; case_title: string | null; student_name: string | null; registration_no: string | null; department_name: string | null; current_stage_order: number | null; current_stage_name: string | null; examiner_user_id: string | null; examiner_name: string; examiner_type: string; status: string; assigned_at: string | null; evaluation_due_date: string | null; evaluation_status: string | null; }
+export interface EvaluationOut { id: string; assignment_id: string; case_id: string; case_ref: string | null; recommendation: string | null; comments: string | null; document_id: string | null; status: string; submitted_at: string | null; released: boolean; released_at: string | null; examiner_name: string | null; examiner_user_id: string | null; }
+export interface VivaPanelMember { user_id: string | null; name: string; role: string | null; }
+export interface VivaResult { id: string; viva_id: string; case_id: string; case_ref: string | null; outcome: string; remarks: string | null; corrections_required: string | null; decided_at: string | null; recorded_by: string | null; current_stage_order: number | null; current_status: string | null; seal_configured: boolean; sealed: boolean; seal: string | null; sealed_at: string | null; }
+export interface VivaSchedule { id: string; case_id: string; case_ref: string | null; case_title: string | null; student_name: string | null; registration_no: string | null; scheduled_at: string; venue: string | null; mode: string; panel: VivaPanelMember[]; status: string; result: VivaResult | null; }
+export interface SealVerify { configured: boolean; sealed: boolean; valid: boolean | null; seal: string | null; sealed_at: string | null; note: string; }
+export interface SubmissionOut { id: string; case_id: string; case_ref: string | null; kind: string; document_id: string | null; file_name: string | null; version: number; status: string; submitted_at: string | null; submitted_by_name: string | null; reviewed_by_name: string | null; review_comment: string | null; reviewed_at: string | null; }
+export interface OutboxMessage { id: string; channel: string; event_type: string; recipient: string; title: string; status: string; attempt_count: number; max_attempts: number; last_error: string | null; created_at: string; }
 
 /** Read claims from a JWT without verifying it (verification is the
  *  backend's job on every request). Used only to pick the role label and
@@ -377,8 +387,8 @@ export const api = {
     return request<MeetingOut>("/supervision-meetings", { method: "POST", body: JSON.stringify({ case_id: caseId, meeting_date: meetingDate, mode: "in_person", notes: notes ?? null, next_action: nextAction ?? null }) });
   },
   listTickets(): Promise<TicketOut[]> { return request<TicketOut[]>("/support-tickets"); },
-  createTicket(subject: string, description: string, caseId?: string): Promise<TicketOut> {
-    return request<TicketOut>("/support-tickets", { method: "POST", body: JSON.stringify({ subject, description, case_id: caseId ?? null, priority: "normal" }) });
+  createTicket(subject: string, description: string, caseId?: string, priority = "normal"): Promise<TicketOut> {
+    return request<TicketOut>("/support-tickets", { method: "POST", body: JSON.stringify({ subject, description, case_id: caseId ?? null, priority }) });
   },
   /** Whether private document storage is configured on the server. */
   storageStatus(): Promise<{ configured: boolean; bucket: string | null }> {
@@ -437,12 +447,171 @@ export const api = {
   runCompliance(caseId: string, text: string, docMeta?: Record<string, unknown>): Promise<ComplianceReport> {
     return request<ComplianceReport>("/compliance/run", { method: "POST", body: JSON.stringify({ case_id: caseId, text, doc_meta: docMeta ?? null }) });
   },
+  verifyCompliance(caseId: string): Promise<{ recorded: boolean; case_ref: string }> {
+    return request("/compliance/verify", { method: "POST", body: JSON.stringify({ case_id: caseId }) });
+  },
   analyzeIntegrity(caseId: string, bodyText: string, referenceText: string) {
     return request("/integrity/analyze", { method: "POST", body: JSON.stringify({ case_id: caseId, body_text: bodyText, reference_text: referenceText }) });
   },
   analyticsOverview(): Promise<{ tenant_id: string; total_cases: number; total_scholars: number; cases_by_status: Record<string, number>; note: string }> { return request("/analytics/overview"); },
+  getStageHistory(caseId: string): Promise<{ id: string; action: string; from_stage_order: number | null; to_stage_order: number | null; reason: string | null; actor_email: string | null; created_at: string | null }[]> {
+    return request(`/research-cases/${caseId}/stage-history`);
+  },
   listAuditLogs(page = 1, pageSize = 100): Promise<{ id: string; actor_email: string; action: string; resource_type: string; resource_id: string; details: string; created_at: string }[]> {
     return request(`/audit/logs?page=${page}&page_size=${pageSize}`);
+  },
+
+  // --- examiner / viva / submissions (wired live 12 Dec 2026) ---
+  listExaminerDirectory(): Promise<ExaminerDirectoryEntry[]> { return request<ExaminerDirectoryEntry[]>("/examiners/directory"); },
+  listExaminerAssignments(caseId?: string): Promise<ExaminerAssignment[]> {
+    return request<ExaminerAssignment[]>(caseId ? `/examiners/assignments?case_id=${caseId}` : "/examiners/assignments");
+  },
+  assignExaminer(caseId: string, examinerUserId: string, dueDate?: string): Promise<ExaminerAssignment> {
+    return request<ExaminerAssignment>(`/examiners/assignments?case_id=${caseId}`, {
+      method: "POST", body: JSON.stringify({ examiner_user_id: examinerUserId, evaluation_due_date: dueDate || null }),
+    });
+  },
+  unassignExaminer(assignmentId: string, reason: string): Promise<ExaminerAssignment> {
+    return request<ExaminerAssignment>(`/examiners/assignments/${assignmentId}/unassign`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    });
+  },
+  submitEvaluation(assignmentId: string, recommendation: string, comments: string, final: boolean): Promise<EvaluationOut> {
+    return request<EvaluationOut>(`/examiners/assignments/${assignmentId}/evaluation`, {
+      method: "POST", body: JSON.stringify({ recommendation, comments: comments || null, final }),
+    });
+  },
+  listEvaluations(caseId?: string): Promise<EvaluationOut[]> {
+    return request<EvaluationOut[]>(caseId ? `/examiners/evaluations?case_id=${caseId}` : "/examiners/evaluations");
+  },
+  releaseEvaluation(evaluationId: string): Promise<EvaluationOut> {
+    return request<EvaluationOut>(`/examiners/evaluations/${evaluationId}/release`, { method: "POST" });
+  },
+  reopenEvaluation(evaluationId: string, reason: string): Promise<EvaluationOut> {
+    return request<EvaluationOut>(`/examiners/evaluations/${evaluationId}/reopen`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    });
+  },
+  listVivas(caseId?: string): Promise<VivaSchedule[]> {
+    return request<VivaSchedule[]>(caseId ? `/viva/schedules?case_id=${caseId}` : "/viva/schedules");
+  },
+  scheduleViva(body: { case_id: string; scheduled_at: string; venue?: string | null; mode: string; panel_user_ids: string[]; panel_names: string[] }): Promise<VivaSchedule> {
+    return request<VivaSchedule>("/viva/schedules", { method: "POST", body: JSON.stringify(body) });
+  },
+  rescheduleViva(vivaId: string, scheduledAt: string, reason: string, venue?: string): Promise<VivaSchedule> {
+    return request<VivaSchedule>(`/viva/schedules/${vivaId}/reschedule`, {
+      method: "POST", body: JSON.stringify({ scheduled_at: scheduledAt, venue: venue || null, reason }),
+    });
+  },
+  cancelViva(vivaId: string, reason: string): Promise<VivaSchedule> {
+    return request<VivaSchedule>(`/viva/schedules/${vivaId}/cancel`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    });
+  },
+  recordVivaResult(vivaId: string, outcome: string, remarks: string, corrections: string): Promise<VivaResult> {
+    return request<VivaResult>(`/viva/schedules/${vivaId}/result`, {
+      method: "POST",
+      body: JSON.stringify({ outcome, remarks: remarks || null, corrections_required: corrections || null }),
+    });
+  },
+  verifyVivaSeal(resultId: string): Promise<SealVerify> {
+    return request<SealVerify>(`/viva/results/${resultId}/verify-seal`);
+  },
+  verifyBasrSeal(decisionId: string): Promise<SealVerify> {
+    return request<SealVerify>(`/basr/decisions/${decisionId}/verify-seal`);
+  },
+  listSubmissions(caseId?: string): Promise<SubmissionOut[]> {
+    return request<SubmissionOut[]>(caseId ? `/submissions?case_id=${caseId}` : "/submissions");
+  },
+  createSubmission(caseId: string, kind: string, documentId: string): Promise<SubmissionOut> {
+    return request<SubmissionOut>("/submissions", {
+      method: "POST", body: JSON.stringify({ case_id: caseId, kind, document_id: documentId }),
+    });
+  },
+  reviewSubmission(submissionId: string, decision: "accept" | "return", comment: string): Promise<SubmissionOut> {
+    return request<SubmissionOut>(`/submissions/${submissionId}/review`, {
+      method: "POST", body: JSON.stringify({ decision, comment: comment || null }),
+    });
+  },
+  // --- sweep wiring: tickets / progress / integrity / admin / MFA ---
+  updateTicketStatus(ticketId: string, status: string): Promise<TicketOut> {
+    return request<TicketOut>(`/support-tickets/${ticketId}`, {
+      method: "PATCH", body: JSON.stringify({ status }),
+    });
+  },
+  reviewProgressReport(reportId: string, feedback: string, status: string): Promise<ProgressReportOut> {
+    return request<ProgressReportOut>(`/progress-reports/${reportId}`, {
+      method: "PATCH", body: JSON.stringify({ supervisor_feedback: feedback || null, status }),
+    });
+  },
+  recordSimilarityReport(caseId: string, provider: string, percent: number, reportDate: string) {
+    return request("/integrity/similarity-reports", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, provider, similarity_percent: percent, report_date: reportDate }),
+    });
+  },
+  listOutbox(): Promise<OutboxMessage[]> { return request<OutboxMessage[]>("/admin/outbox"); },
+  drainOutbox(limit = 20): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/admin/outbox/drain?limit=${limit}`, { method: "POST" });
+  },
+  retryOutbox(messageId: string): Promise<OutboxMessage> {
+    return request<OutboxMessage>(`/admin/outbox/${messageId}/retry`, { method: "POST" });
+  },
+  createUser(body: { email: string; full_name: string; password: string; roles: string[]; tenant_id: string }): Promise<AdminUser> {
+    return request<AdminUser>("/admin/users", { method: "POST", body: JSON.stringify(body) });
+  },
+  mfaSetup(currentPassword: string): Promise<{ secret: string; otpauth_url: string; recovery_codes: string[] }> {
+    return request("/auth/mfa/setup", { method: "POST", body: JSON.stringify({ password: currentPassword }) });
+  },
+  mfaVerifySetup(totpCode: string): Promise<{ detail: string }> {
+    return request("/auth/mfa/verify-setup", { method: "POST", body: JSON.stringify({ totp_code: totpCode }) });
+  },
+  mfaDisable(currentPassword: string, totpCode: string): Promise<{ detail: string }> {
+    return request("/auth/mfa/disable", { method: "POST", body: JSON.stringify({ password: currentPassword, totp_code: totpCode }) });
+  },
+
+  listTicketReplies(ticketId: string): Promise<{ id: string; author_name: string | null; body: string; created_at: string | null }[]> {
+    return request(`/support-tickets/${ticketId}/replies`);
+  },
+  addTicketReply(ticketId: string, body: string): Promise<{ id: string; author_name: string | null; body: string; created_at: string | null }> {
+    return request(`/support-tickets/${ticketId}/replies`, { method: "POST", body: JSON.stringify({ body }) });
+  },
+  listPolicies(): Promise<{ id: string; title: string; ref_no: string | null; issued_date: string | null; is_approved: boolean; approved_by: string | null; version: number }[]> {
+    return request("/admin/policies");
+  },
+  createPolicy(title: string, refNo: string): Promise<{ id: string; title: string; is_approved: boolean; version: number }> {
+    return request("/admin/policies", { method: "POST", body: JSON.stringify({ title, ref_no: refNo || null }) });
+  },
+  updatePolicy(policyId: string, body: { is_approved?: boolean; bump_version?: boolean }): Promise<{ id: string; is_approved: boolean; version: number }> {
+    return request(`/admin/policies/${policyId}`, { method: "PATCH", body: JSON.stringify(body) });
+  },
+  listBasrMeetings(): Promise<{ id: string; meeting_ref: string; meeting_date: string; venue: string | null; chairperson: string | null; status: string; agenda: { id: string; case_id: string; case_ref: string | null; case_title: string | null; agenda_no: number; item_type: string; status: string }[] }[]> {
+    return request("/basr/meetings/full");
+  },
+  createBasrMeeting(meetingDate: string, venue: string, chairperson: string) {
+    return request("/basr/meetings", { method: "POST", body: JSON.stringify({ meeting_date: meetingDate, venue: venue || null, chairperson: chairperson || null }) });
+  },
+  addBasrAgenda(meetingId: string, caseId: string, itemType: string) {
+    return request(`/basr/meetings/${meetingId}/agenda`, { method: "POST", body: JSON.stringify({ case_id: caseId, item_type: itemType }) });
+  },
+  setBasrMeetingStatus(meetingId: string, status: string) {
+    return request(`/basr/meetings/${meetingId}?status=${encodeURIComponent(status)}`, { method: "PATCH" });
+  },
+  listSimilarityReports(): Promise<{ id: string; case_ref: string | null; provider: string; similarity_percent: number; report_date: string | null; reviewing_officer: string | null; review_decision: string; created_at: string | null }[]> {
+    return request("/integrity/similarity-reports");
+  },
+  reviewSimilarityReport(id: string, decision: string) {
+    return request(`/integrity/similarity-reports/${id}`, { method: "PATCH", body: JSON.stringify({ review_decision: decision }) });
+  },
+  getEscalation(): Promise<Record<string, number>> { return request("/admin/escalation"); },
+  updateEscalation(body: Record<string, number>): Promise<Record<string, number>> {
+    return request("/admin/escalation", { method: "PATCH", body: JSON.stringify(body) });
+  },
+  listComplianceRules(): Promise<{ rule_id: string; description: string; version: number; source_ref: string; is_active: boolean; is_approved: boolean }[]> {
+    return request("/compliance/rules");
+  },
+  toggleComplianceRule(ruleId: string, isActive: boolean): Promise<{ rule_id: string; is_active: boolean }> {
+    return request(`/compliance/rules/${ruleId}`, { method: "PATCH", body: JSON.stringify({ is_active: isActive }) });
   },
   async health(): Promise<{ ok: boolean; status: number }> {
     if (!isLiveBackend) return { ok: false, status: 0 };
@@ -518,5 +687,18 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "admin", method: "PATCH", path: "/api/v1/admin/users/{user_id}/roles", description: "Replace a user's role set (admin only; cannot remove own University Admin role)." },
   { group: "admin", method: "PATCH", path: "/api/v1/admin/users/{user_id}", description: "Disable / re-enable an account (admin only; cannot disable self)." },
   { group: "admin", method: "GET", path: "/api/v1/admin/roles", description: "List roles." },
+  { group: "examiners", method: "GET", path: "/api/v1/examiners/directory", description: "External examiner directory (role holders with profile status)." },
+  { group: "examiners", method: "POST", path: "/api/v1/examiners/assignments", description: "Assign an external examiner to a case at stages 17–23 (coordinator/HoD/Dean/BASR/admin). Audit-logged, parties notified." },
+  { group: "examiners", method: "POST", path: "/api/v1/examiners/assignments/{id}/evaluation", description: "Examiner saves a draft or submits a final evaluation (locked once final)." },
+  { group: "examiners", method: "POST", path: "/api/v1/examiners/evaluations/{id}/release", description: "Release an evaluation outcome to the student (identity never shown)." },
+  { group: "viva", method: "POST", path: "/api/v1/viva/schedules/{id}/result", description: "Record a human viva result; moves the case and seals the record (tamper-evidence)." },
+  { group: "submissions", method: "POST", path: "/api/v1/submissions", description: "Submit an uploaded document as a new version for review." },
+  { group: "submissions", method: "POST", path: "/api/v1/submissions/{id}/review", description: "Accept or return a submission with remarks (supervisor/coordinator)." },
+  { group: "basr", method: "GET", path: "/api/v1/basr/decisions/{id}/verify-seal", description: "Verify the HMAC seal on a BASR decision (staff; tamper-evidence, not a legal signature)." },
+  { group: "basr", method: "POST", path: "/api/v1/basr/meetings", description: "Schedule a BASR meeting and build its agenda." },
+  { group: "tickets", method: "POST", path: "/api/v1/support-tickets/{id}/replies", description: "Reply on a support ticket; the other party is notified in-app." },
+  { group: "compliance", method: "PATCH", path: "/api/v1/compliance/rules/{rule_id}", description: "Activate/deactivate a BASR compliance rule (admin; saved and audit-logged)." },
+  { group: "admin", method: "GET", path: "/api/v1/admin/policies", description: "Policy documents with approval state and version." },
+  { group: "admin", method: "PATCH", path: "/api/v1/admin/escalation", description: "Escalation SLA thresholds in days (admin; saved and audit-logged)." },
   { group: "admin", method: "GET", path: "/api/v1/admin/integrations", description: "List integration settings (WhatsApp / Email / Turnitin / DOI)." },
 ];

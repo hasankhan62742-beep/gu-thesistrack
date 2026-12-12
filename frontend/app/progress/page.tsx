@@ -2,7 +2,8 @@
 import { useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
-import { Card, CardHeader, Btn, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Loading, ProgressBar } from "@/components/ui";
+import { api, isLiveBackend } from "@/lib/api-client";
 import { CalendarDays } from "lucide-react";
 
 const CATS = ["literature", "methodology", "data", "analysis", "writing"] as const;
@@ -10,7 +11,10 @@ const CATS = ["literature", "methodology", "data", "analysis", "writing"] as con
 export default function ProgressPage() {
   const store = useStore();
   const cases = visibleCases(store);
-  const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
+  const [caseIdRaw, setCaseId] = useState("");
+  const caseId = caseIdRaw || cases[0]?.id || "";
+  const [busy, setBusy] = useState("");
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [period, setPeriod] = useState("2026-Q1");
   const [vals, setVals] = useState<Record<string, number>>({ literature: 50, methodology: 40, data: 30, analysis: 20, writing: 25 });
   const [feedback, setFeedback] = useState("");
@@ -26,8 +30,10 @@ export default function ProgressPage() {
     e.preventDefault();
     setMsg(""); setError("");
     const c = cases.find((x) => x.id === caseId);
-    if (!c) return;
+    if (!c) { setError("Choose a case first."); return; }
+    setBusy("report");
     const r = await store.addProgress({ caseId: c.id, caseRef: c.caseRef, period, literature: vals.literature, methodology: vals.methodology, data: vals.data, analysis: vals.analysis, writing: vals.writing, supervisorFeedback: feedback || undefined, meetingDate: meetingDate || undefined, createdBy: store.user?.name ?? "Demo user" });
+    setBusy("");
     if (!r.ok) { setError(r.error ?? "Could not save the progress report."); return; }
     setMsg(`Progress report saved for ${c.caseRef} (${period}).`);
   };
@@ -77,7 +83,7 @@ export default function ProgressPage() {
             <Field label="Meeting date (optional)">
               <input className={inputCls} type="date" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} />
             </Field>
-            <Btn type="submit">Save progress report</Btn>
+            <Btn type="submit" disabled={busy === "report"}>{busy === "report" ? "Saving…" : "Save progress report"}</Btn>
           </form>
         </Card>
 
@@ -98,6 +104,25 @@ export default function ProgressPage() {
                     ))}
                   </div>
                   {r.supervisorFeedback ? <p className="mt-2 text-xs text-slate-600">Feedback: {r.supervisorFeedback}</p> : null}
+                  {isLiveBackend && ["supervisor", "co_supervisor", "coordinator", "university_admin", "super_admin"].some((x) => ((store.user?.roles ?? [store.user?.role ?? ""]) as string[]).includes(x)) ? (
+                    <div className="mt-2 flex flex-wrap items-end gap-2">
+                      <div className="min-w-[200px] flex-1">
+                        <Field label="Supervisor feedback">
+                          <input className={inputCls} value={reviewNotes[r.id] ?? ""} placeholder="Feedback for the student…"
+                            onChange={(e) => setReviewNotes({ ...reviewNotes, [r.id]: e.target.value })} />
+                        </Field>
+                      </div>
+                      <Btn variant="secondary" disabled={busy === r.id} onClick={async () => {
+                        setBusy(r.id); setError(""); setMsg("");
+                        try {
+                          await api.reviewProgressReport(r.id, reviewNotes[r.id] ?? "", "reviewed");
+                          await store.syncLiveData();
+                          setMsg("Feedback saved on the progress report.");
+                        } catch (e) { setError(e instanceof Error ? e.message : "Could not save feedback."); }
+                        finally { setBusy(""); }
+                      }}>{busy === r.id ? "Saving…" : "Save feedback"}</Btn>
+                    </div>
+                  ) : null}
                   {r.content ? <p className="mt-2 text-xs text-slate-600">{r.content}</p> : null}
                   {r.meetingDate ? <p className="mt-1 flex items-center gap-1 text-xs text-muted"><CalendarDays className="h-3.5 w-3.5" /> Meeting: {r.meetingDate}</p> : null}
                 </li>

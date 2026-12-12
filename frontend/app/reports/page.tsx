@@ -17,7 +17,7 @@ export default function ReportsPage() {
 
   const filtered = useMemo(() => all.filter((c) =>
     (dept === "all" || c.departmentId === dept) &&
-    (prog === "all" || PROGRAMS.find((p) => p.id === c.programId)?.name === prog) &&
+    (prog === "all" || (c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name) === prog) &&
     (sup === "all" || c.supervisorId === sup) &&
     (stage === "all" || c.currentStageId === stage)), [all, dept, prog, sup, stage]);
 
@@ -28,13 +28,18 @@ export default function ReportsPage() {
     return { label: `Stages ${lo}–${hi}`, n: filtered.filter((c) => { const o = stageOf(store, c.currentStageId)?.order ?? 0; return o >= lo && o <= hi; }).length };
   });
   const deptRows = DEPARTMENTS.map((d) => ({ name: d.name, n: filtered.filter((c) => c.departmentId === d.id).length, avg: (() => { const xs = filtered.filter((c) => c.departmentId === d.id); return xs.length ? Math.round(xs.reduce((a, c) => a + c.progressPercent, 0) / xs.length) : 0; })() }));
-  const workload: { name: string; n: number }[] = [];
+  const workload = Object.values(filtered.reduce<Record<string, { name: string; n: number }>>((acc, c) => {
+    const name = c.supervisorName || "Unassigned";
+    acc[name] = acc[name] ?? { name, n: 0 };
+    acc[name].n += 1;
+    return acc;
+  }, {})).sort((a, b) => b.n - a.n);
 
   const exportCsv = () => {
     downloadCsv("gu-thesistrack-report.csv",
       ["case_ref", "title", "student", "supervisor", "department", "program", "stage", "progress_percent"],
       filtered.map((c) => [c.caseRef, c.title, c.studentName, c.supervisorName,
-        DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? "", PROGRAMS.find((p) => p.id === c.programId)?.name ?? "",
+        c.departmentName ?? DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? "", c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name ?? "",
         stageOf(store, c.currentStageId)?.name ?? "", c.progressPercent]));
     store.logAudit("csv_export", `Exported analytics report (${filtered.length} rows) to CSV.`);
   };
@@ -111,7 +116,7 @@ export default function ReportsPage() {
           <Card>
             <CardHeader title="Supervisor workload" sub="Cases per supervisor in the current filter" />
             <ul className="divide-y divide-slate-100 px-5">
-              {workload.length === 0 ? <li className="py-3 text-sm text-muted">Supervisor assignments will appear here once cases are assigned.</li> : null}
+              {workload.length === 0 ? <li className="py-3 text-sm text-muted">No cases in the current filter.</li> : null}
               {workload.map((w) => (
                 <li key={w.name} className="flex justify-between py-3 text-sm"><span className="text-navy-900">{w.name}</span><span className="font-semibold text-navy-900">{w.n}</span></li>
               ))}

@@ -4,12 +4,13 @@ import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
 import JourneyTimeline from "@/components/JourneyTimeline";
-import { Card, CardHeader, Field, inputCls, Empty } from "@/components/ui";
+import { Card, CardHeader, Field, inputCls, Empty, Loading } from "@/components/ui";
 
 export default function JourneyPage() {
   const store = useStore();
   const cases = visibleCases(store);
-  const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
+  const [caseIdRaw, setCaseId] = useState("");
+  const caseId = caseIdRaw || cases[0]?.id || "";
   const c = cases.find((x) => x.id === caseId);
 
   return (
@@ -34,7 +35,7 @@ export default function JourneyPage() {
           <div className="px-5 py-4"><JourneyTimeline c={c} /></div>
         </Card>
       ) : (
-        <div className="mt-4"><Empty title="No cases visible" sub="No cases are visible to this role in this tenant." /></div>
+        <div className="mt-4">{store.syncing ? <Loading label="Loading cases…" /> : <Empty title="No cases visible" sub="No cases are visible to this role in this tenant." />}</div>
       )}
     </Shell>
   );

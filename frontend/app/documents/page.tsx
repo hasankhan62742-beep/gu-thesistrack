@@ -6,12 +6,13 @@ import { api, isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
 import { Upload, FileText, Download } from "lucide-react";
 
-const CATEGORIES = ["Synopsis", "Thesis draft", "Final thesis", "Progress report", "Declaration", "Annexure", "Other"];
+const CATEGORIES = ["Synopsis", "Thesis draft", "Final thesis", "Similarity report", "Declaration", "Annexure", "Minutes", "Progress report", "Other"];
 /** UI label -> API category. "Progress report" and "Other" have no API
  *  document category, so live uploads require one of the mapped kinds. */
 const API_CATEGORY: Record<string, string> = {
   Synopsis: "synopsis", "Thesis draft": "thesis", "Final thesis": "thesis",
   Declaration: "declaration", Annexure: "annexure",
+  "Similarity report": "similarity_report", Minutes: "minutes",
 };
 const MAX_MB_LIVE = 25;
 const MAX_MB_DEMO = 10;
@@ -19,7 +20,8 @@ const MAX_MB_DEMO = 10;
 export default function DocumentsPage() {
   const store = useStore();
   const cases = visibleCases(store);
-  const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
+  const [caseIdRaw, setCaseId] = useState("");
+  const caseId = caseIdRaw || cases[0]?.id || "";
   const [name, setName] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [file, setFile] = useState<File | null>(null);
@@ -112,7 +114,7 @@ export default function DocumentsPage() {
             </Field>
             <Field label="Category">
               <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
-                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                {(isLiveBackend ? CATEGORIES.filter((c) => API_CATEGORY[c]) : CATEGORIES).map((c) => <option key={c}>{c}</option>)}
               </select>
             </Field>
             <Field label={`File (PDF or DOCX, max ${maxMb} MB)`} hint={fileName ? `Selected: ${fileName} (${fileType}, ${sizeKb} KB)` : "No file selected yet"}>
