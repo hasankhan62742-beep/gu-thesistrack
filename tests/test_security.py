@@ -38,7 +38,8 @@ def _basr_user(db, *, mfa: bool = False, secret: str | None = None):
     """A basr_director user in tenant t-gu (role seeded by build_client)."""
     u = models.User(id="u-basr", email="basr@gu-thesistrack.edu.pk",
                     password_hash=hash_password("BasrPass123!"),
-                    full_name="BASR Director", tenant_id="t-gu")
+                    full_name="BASR Director", tenant_id="t-gu",
+                    is_active=True, is_verified=True)
     db.add(u)
     db.flush()
     db.add(models.UserRole(user_id=u.id, role_id="role-basr_director", tenant_id="t-gu"))

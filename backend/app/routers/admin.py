@@ -1,6 +1,11 @@
 """University administration: users, roles, faculties, departments,
-programs, settings. Admin-only."""
+programs, settings. Admin-only.
+
+Everyone self-signs-up as a student (see routers/auth.py); every other
+role — BASR director, supervisor, HoD, … — is granted here, by the
+university admin, from inside the app."""
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from ..audit import write_audit
 from ..auth import CurrentUser, assert_same_tenant, hash_password, require_roles, ALL_ROLES
@@ -116,8 +121,11 @@ def create_user(body: schemas.UserCreate, db: Session = Depends(get_db),
         raise HTTPException(422, f"Unknown role(s): {', '.join(unknown)}")
     if db.query(models.User).filter(models.User.email == body.email).first():
         raise HTTPException(409, "Email already registered")
+    # Admin-created accounts are trusted: active + verified, so the
+    # self-signup email-verification gate never locks staff out.
     u = models.User(tenant_id=body.tenant_id, email=body.email, full_name=body.full_name,
-                    phone=body.phone, password_hash=hash_password(body.password))
+                    phone=body.phone, password_hash=hash_password(body.password),
+                    is_active=True, is_verified=True)
     db.add(u); db.flush()
     for role_name in body.roles:
         role = db.query(models.Role).filter(models.Role.name == role_name).first()
@@ -133,6 +141,110 @@ def create_user(body: schemas.UserCreate, db: Session = Depends(get_db),
                     details=f"Role '{role_name}' granted to {body.email}")
     db.commit(); db.refresh(u)
     return schemas.UserOut(id=u.id, email=u.email, full_name=u.full_name, tenant_id=u.tenant_id, roles=body.roles)
+
+def _set_tenant_context(db: Session, tenant_id: str) -> None:
+    """Transaction-local RLS context (Postgres only) so tenant-scoped
+    writes pass the FORCED-RLS policies — same pattern as self-signup."""
+    try:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.tenant_id', :t, true)"),
+                       {"t": tenant_id})
+    except Exception:
+        pass
+
+
+def _admin_user_out(db: Session, u: models.User) -> schemas.AdminUserOut:
+    role_ids = [r.role_id for r in u.roles]
+    names = []
+    if role_ids:
+        names = sorted(r.name for r in db.query(models.Role)
+                       .filter(models.Role.id.in_(role_ids)).all())
+    return schemas.AdminUserOut(
+        id=u.id, full_name=u.full_name, email=u.email, roles=names,
+        is_active=bool(u.is_active), is_verified=bool(u.is_verified),
+        created_at=u.created_at)
+
+
+def _target_user(db: Session, admin: CurrentUser, user_id: str) -> models.User:
+    target = (db.query(models.User)
+              .filter(models.User.id == user_id,
+                      models.User.deleted_at.is_(None)).first())
+    if target is None or target.tenant_id != admin.tenant_id:
+        # Same response either way — other tenants' users are invisible.
+        raise HTTPException(404, "User not found")
+    return target
+
+
+@router.get("/users", response_model=list[schemas.AdminUserOut])
+def list_users(db: Session = Depends(get_db),
+               user: CurrentUser = Depends(require_roles("university_admin", "super_admin"))):
+    """Tenant-scoped user list for the admin Users & Roles table."""
+    _set_tenant_context(db, user.tenant_id)
+    rows = (db.query(models.User)
+            .filter(models.User.tenant_id == user.tenant_id,
+                    models.User.deleted_at.is_(None))
+            .order_by(models.User.created_at.asc()).limit(500).all())
+    return [_admin_user_out(db, u) for u in rows]
+
+
+@router.patch("/users/{user_id}/roles", response_model=schemas.AdminUserOut)
+def update_user_roles(user_id: str, body: schemas.UpdateUserRolesRequest,
+                      db: Session = Depends(get_db),
+                      user: CurrentUser = Depends(require_roles("university_admin", "super_admin"))):
+    """Replace a user's role set. This is how a self-signed-up student
+    becomes BASR director / supervisor / HoD etc. — admin-granted only."""
+    unknown = [r for r in body.roles if r not in ALL_ROLES]
+    if unknown:
+        raise HTTPException(422, f"Unknown role(s): {', '.join(unknown)}")
+    new_roles = sorted(set(body.roles))
+    _set_tenant_context(db, user.tenant_id)
+    target = _target_user(db, user, user_id)
+    old_roles = _admin_user_out(db, target).roles
+    if target.id == user.id and "university_admin" in old_roles \
+            and "university_admin" not in new_roles:
+        raise HTTPException(
+            400, "You cannot remove your own University Admin role — "
+                 "ask another admin to do it.")
+    role_rows = {r.name: r for r in db.query(models.Role)
+                 .filter(models.Role.name.in_(new_roles)).all()}
+    missing = [r for r in new_roles if r not in role_rows]
+    if missing:
+        raise HTTPException(422, f"Role(s) not configured: {', '.join(missing)}")
+    db.query(models.UserRole).filter(
+        models.UserRole.user_id == target.id).delete()
+    for name in new_roles:
+        db.add(models.UserRole(user_id=target.id, role_id=role_rows[name].id,
+                               tenant_id=target.tenant_id, granted_by=user.id))
+    write_audit(db, tenant_id=user.tenant_id, action="user.roles_updated",
+                resource_type="user", resource_id=target.id, actor=user,
+                details=(f"Roles for {target.email}: "
+                         f"{', '.join(old_roles) or '(none)'} -> "
+                         f"{', '.join(new_roles)}"))
+    db.commit()
+    db.refresh(target)
+    return _admin_user_out(db, target)
+
+
+@router.patch("/users/{user_id}", response_model=schemas.AdminUserOut)
+def update_user_active(user_id: str, body: schemas.UpdateUserActiveRequest,
+                       db: Session = Depends(get_db),
+                       user: CurrentUser = Depends(require_roles("university_admin", "super_admin"))):
+    """Disable / re-enable an account (login refuses inactive accounts)."""
+    _set_tenant_context(db, user.tenant_id)
+    target = _target_user(db, user, user_id)
+    if target.id == user.id and not body.is_active:
+        raise HTTPException(400, "You cannot disable your own account.")
+    target.is_active = body.is_active
+    db.add(target)
+    write_audit(db, tenant_id=user.tenant_id,
+                action="user.enabled" if body.is_active else "user.disabled",
+                resource_type="user", resource_id=target.id, actor=user,
+                details=f"Account {target.email} "
+                        f"{'enabled' if body.is_active else 'disabled'} by admin")
+    db.commit()
+    db.refresh(target)
+    return _admin_user_out(db, target)
+
 
 @router.get("/roles")
 def list_roles(user: CurrentUser = Depends(require_roles("university_admin", "super_admin"))):

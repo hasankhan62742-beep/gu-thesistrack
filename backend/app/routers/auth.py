@@ -1,7 +1,14 @@
 """Auth endpoints (Layer 1 + 2 + 3).
 
-POST /api/v1/auth/login — JWT login. Registration is admin-only
-(see admin router); passwords are bcrypt-hashed, never stored plaintext.
+POST /api/v1/auth/register — self-signup (student role only): creates an
+unverified account and emails a 6-digit verification code (real Resend
+send, never simulated). POST /auth/verify-email completes signup;
+POST /auth/resend-verification re-issues a code (60s cooldown). Staff
+accounts are still created by the admin only (see admin router).
+
+POST /api/v1/auth/login — JWT login; passwords are bcrypt-hashed, never
+stored plaintext. Unverified self-signup accounts cannot log in
+(403 email_not_verified) until the emailed code is confirmed.
 Rate-limited to 5 attempts/minute per client IP (slowapi) AND locked
 after 5 consecutive failed logins for 15 minutes (per account).
 
@@ -17,13 +24,20 @@ one-time and hashed.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import logging
+import os
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt as pyjwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
@@ -57,6 +71,85 @@ from ..mfa import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 limiter = Limiter(key_func=get_remote_address, default_limits=[])
+
+logger = logging.getLogger(__name__)
+
+# --- Self-signup email verification -------------------------------------
+# Self-signup always lands in the pilot tenant with the student role only.
+# The tenant id is needed up front because RLS is FORCED: the tenants row
+# itself is only visible when app.tenant_id matches it, so the context is
+# set from this id before any query (same pattern as the prod seed).
+SIGNUP_TENANT_ID = os.environ.get(
+    "SELF_SIGNUP_TENANT_ID", "0e2e3e37-9722-46c3-8a52-dc82fc036adc")
+VERIFICATION_CODE_TTL_MINUTES = 15
+VERIFICATION_MAX_ATTEMPTS = 5
+VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
+
+_REGISTER_MESSAGE = ("If this email can be registered, a 6-digit verification "
+                     "code has been sent to it. Enter the code to finish "
+                     "creating your account.")
+_RESEND_MESSAGE = ("If an unverified account exists for this email, a new "
+                   "verification code has been sent to it.")
+
+
+def _set_tenant_context(db: Session, tenant_id: str) -> None:
+    """Set the transaction-local RLS context (Postgres only; no-op on
+    SQLite) so tenant-scoped INSERT/UPDATE pass the FORCED-RLS policies."""
+    try:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.tenant_id', :t, true)"),
+                       {"t": tenant_id})
+    except Exception:
+        logger.exception("Failed to set RLS tenant context")
+
+
+def _hash_verification_code(user_id: str, code: str) -> str:
+    """SHA-256 of "<user_id>:<code>" — the user id is the per-user salt,
+    so identical codes for different users hash differently and the code
+    itself is never stored."""
+    return hashlib.sha256(f"{user_id}:{code}".encode()).hexdigest()
+
+
+def _issue_verification_code(db: Session, user: models.User, now: datetime) -> str:
+    """Generate a fresh 6-digit code, store only its hash, return the code
+    (for the email — it is never logged or returned by the API)."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    user.verification_code_hash = _hash_verification_code(user.id, code)
+    user.verification_expires_at = now + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES)
+    user.verification_attempts = 0
+    user.verification_last_sent_at = now
+    db.add(user)
+    return code
+
+
+def _send_verification_email(email: str, code: str) -> None:
+    """Really send the code via Resend (transactional — NOT gated by
+    NOTIFICATION_MODE). Failures are logged server-side with the provider
+    detail; the API response stays success-shaped either way, and a send
+    is never claimed in the logs when it did not happen."""
+    from ..services.notifications import NotificationService
+
+    body = (
+        "Assalam-o-Alaikum,\n\n"
+        "Your GU ThesisTrack verification code is:\n\n"
+        f"    {code}\n\n"
+        f"This code expires in {VERIFICATION_CODE_TTL_MINUTES} minutes. "
+        "Enter it on the verification screen to finish creating your account.\n\n"
+        "If you did not create a GU ThesisTrack account, you can ignore this email.\n\n"
+        "GU ThesisTrack — Research Lifecycle & Thesis Governance\n"
+        "Prototype — Proposed for Ghazi University"
+    )
+    record = NotificationService().send_transactional_email(
+        email, "Your GU ThesisTrack verification code", body)
+    if record.status != "sent":
+        logger.error("Verification email to %s NOT sent: %s", email, record.detail)
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    """Normalise a DB datetime to timezone-aware UTC (SQLite returns naive)."""
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def _client_ip(request: Request | None) -> str | None:
@@ -151,6 +244,151 @@ def _check_second_factor(db: Session, user: models.User, role_names: list[str],
     return False
 
 
+@router.post("/register", response_model=schemas.MessageResponse)
+@limiter.limit("5/minute")
+def register(request: Request, body: schemas.RegisterRequest,
+             db: Session = Depends(get_db)):
+    """Self-signup: student role only, email must be verified by code
+    before the account can log in. Staff roles are never granted here."""
+    now = datetime.now(timezone.utc)
+    email = body.email.strip().lower()
+    _set_tenant_context(db, SIGNUP_TENANT_ID)
+    tenant = db.query(models.Tenant).filter(
+        models.Tenant.id == SIGNUP_TENANT_ID).first()
+    if tenant is None:
+        logger.error("Self-signup tenant %s not found", SIGNUP_TENANT_ID)
+        raise HTTPException(status_code=500,
+                            detail="Registration is not available right now.")
+
+    existing = db.query(models.User).filter(
+        models.User.email == email, models.User.deleted_at.is_(None)).first()
+    if existing is not None and existing.is_verified:
+        # Generic wording only — beyond this, existence is not revealed.
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account_may_exist",
+                    "message": "An account may already exist for this email. "
+                               "Try logging in."})
+
+    if existing is not None:
+        # Unverified re-registration: whoever proves control of the inbox
+        # owns the account, so refresh name/password and re-issue a code.
+        user = existing
+        user.full_name = body.full_name
+        user.password_hash = hash_password(body.password)
+        user.is_active = True
+        action = "auth.register_resent"
+    else:
+        user = models.User(
+            tenant_id=tenant.id, email=email, full_name=body.full_name,
+            password_hash=hash_password(body.password),
+            is_active=True, is_verified=False)
+        db.add(user)
+        db.flush()
+        role = db.query(models.Role).filter(models.Role.name == "student").first()
+        if role is None:
+            db.rollback()
+            logger.error("Student role missing — cannot complete self-signup")
+            raise HTTPException(status_code=500,
+                                detail="Registration is not available right now.")
+        db.add(models.UserRole(user_id=user.id, role_id=role.id,
+                               tenant_id=tenant.id))
+        action = "auth.register"
+
+    code = _issue_verification_code(db, user, now)
+    write_audit(db, tenant_id=tenant.id, action=action, resource_type="user",
+                resource_id=user.id, actor=user,
+                details="Self-signup verification code issued",
+                ip_address=_client_ip(request))
+    try:
+        db.commit()
+    except IntegrityError:
+        # Email exists under another tenant (invisible under RLS context).
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account_may_exist",
+                    "message": "An account may already exist for this email. "
+                               "Try logging in."})
+    _send_verification_email(email, code)
+    return schemas.MessageResponse(message=_REGISTER_MESSAGE, email=email)
+
+
+@router.post("/verify-email", response_model=schemas.MessageResponse)
+@limiter.limit("10/minute")
+def verify_email(request: Request, body: schemas.VerifyEmailRequest,
+                 db: Session = Depends(get_db)):
+    """Confirm the emailed 6-digit code. Max 5 wrong tries, 15-min expiry."""
+    now = datetime.now(timezone.utc)
+    email = body.email.strip().lower()
+    user = db.query(models.User).filter(
+        models.User.email == email, models.User.deleted_at.is_(None)).first()
+    invalid = HTTPException(
+        status_code=400,
+        detail={"code": "invalid_or_expired_code",
+                "message": "That code is invalid or expired. "
+                           "Request a new code and try again."})
+    if user is None:
+        raise invalid
+    if user.is_verified:
+        return schemas.MessageResponse(
+            message="Your email is already verified. You can sign in.",
+            email=email)
+    _set_tenant_context(db, user.tenant_id)
+    expires = _aware(user.verification_expires_at)
+    if (not user.verification_code_hash or expires is None or expires < now
+            or (user.verification_attempts or 0) >= VERIFICATION_MAX_ATTEMPTS):
+        raise invalid
+    expected = _hash_verification_code(user.id, body.code)
+    if not hmac.compare_digest(expected, user.verification_code_hash):
+        user.verification_attempts = (user.verification_attempts or 0) + 1
+        if user.verification_attempts >= VERIFICATION_MAX_ATTEMPTS:
+            # Too many wrong tries — the code is dead; request a new one.
+            user.verification_code_hash = None
+            user.verification_expires_at = None
+        db.add(user)
+        db.commit()
+        raise invalid
+    user.is_verified = True
+    user.verification_code_hash = None
+    user.verification_expires_at = None
+    user.verification_attempts = 0
+    db.add(user)
+    write_audit(db, tenant_id=user.tenant_id, action="auth.email_verified",
+                resource_type="user", resource_id=user.id, actor=user,
+                details="Email verified by code",
+                ip_address=_client_ip(request))
+    db.commit()
+    return schemas.MessageResponse(
+        message="Email verified. You can now sign in.", email=email)
+
+
+@router.post("/resend-verification", response_model=schemas.MessageResponse)
+@limiter.limit("5/minute")
+def resend_verification(request: Request, body: schemas.ResendVerificationRequest,
+                        db: Session = Depends(get_db)):
+    """Re-issue a verification code. Always the same success-shaped
+    response (no account enumeration); 60s cooldown between sends."""
+    now = datetime.now(timezone.utc)
+    email = body.email.strip().lower()
+    user = db.query(models.User).filter(
+        models.User.email == email, models.User.deleted_at.is_(None)).first()
+    if user is not None and not user.is_verified:
+        last_sent = _aware(user.verification_last_sent_at)
+        if (last_sent is None or (now - last_sent).total_seconds()
+                >= VERIFICATION_RESEND_COOLDOWN_SECONDS):
+            _set_tenant_context(db, user.tenant_id)
+            code = _issue_verification_code(db, user, now)
+            write_audit(db, tenant_id=user.tenant_id,
+                        action="auth.verification_resent", resource_type="user",
+                        resource_id=user.id, actor=user,
+                        details="Verification code re-issued",
+                        ip_address=_client_ip(request))
+            db.commit()
+            _send_verification_email(email, code)
+    return schemas.MessageResponse(message=_RESEND_MESSAGE, email=email)
+
+
 @router.post("/login", response_model=schemas.TokenResponse)
 @limiter.limit("5/minute")
 def login(request: Request, body: schemas.LoginRequest, db: Session = Depends(get_db)):
@@ -189,6 +427,26 @@ def login(request: Request, body: schemas.LoginRequest, db: Session = Depends(ge
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Invalid email or password")
+
+    if not user.is_verified:
+        # Correct password, but the emailed code was never confirmed.
+        # Self-signup accounts stay locked out until verification; the
+        # frontend offers the resend/code-entry path on this response.
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        db.add(user)
+        _set_tenant_context(db, user.tenant_id)
+        write_audit(db, tenant_id=user.tenant_id,
+                    action="auth.login_blocked_unverified",
+                    resource_type="user", resource_id=user.id, actor=user,
+                    details="Login blocked: email not verified",
+                    ip_address=_client_ip(request))
+        db.commit()
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "email_not_verified",
+                    "message": "Please verify your email first. Enter the "
+                               "6-digit code we sent you, or request a new one."})
 
     role_names = _role_names(db, user)
     # MFA gate (server-side, not UI-only): correct password + MFA enrolled

@@ -21,6 +21,44 @@ export class MfaRequiredError extends Error {
   }
 }
 
+/** Thrown by api.login when the password is correct but the account's
+ *  email was never verified (self-signup). The caller shows the
+ *  code-entry / resend path. */
+export class EmailNotVerifiedError extends Error {
+  constructor() {
+    super("Please verify your email first. Enter the 6-digit code we sent you, or request a new one.");
+    this.name = "EmailNotVerifiedError";
+  }
+}
+
+export interface MessageResponse { message: string; email: string; }
+
+export interface AdminUser {
+  id: string; full_name: string; email: string; roles: string[];
+  is_active: boolean; is_verified: boolean; created_at: string | null;
+}
+
+export const ALL_ROLE_NAMES = [
+  "super_admin", "university_admin", "basr_director", "oric_admin", "dean",
+  "hod", "coordinator", "supervisor", "co_supervisor", "external_examiner",
+  "student", "coe_staff",
+] as const;
+
+export const ROLE_LABELS: Record<string, string> = {
+  super_admin: "Platform Super Admin",
+  university_admin: "University Admin",
+  basr_director: "BASR Director",
+  oric_admin: "ORIC Administrator",
+  dean: "Dean",
+  hod: "Head of Department",
+  coordinator: "Research Coordinator",
+  supervisor: "Supervisor",
+  co_supervisor: "Co-Supervisor",
+  external_examiner: "External Examiner",
+  student: "Student / Research Scholar",
+  coe_staff: "Controller of Examinations Staff",
+};
+
 /** API error that keeps the server's structured detail (FastAPI renders
  *  {"detail": ...} where detail may be a string or an object). */
 export class ApiError extends Error {
@@ -98,8 +136,35 @@ export const api = {
         && (e.detail as Record<string, unknown>).code === "mfa_required") {
         throw new MfaRequiredError(String((e.detail as Record<string, unknown>).mfa_token ?? ""));
       }
+      if (e instanceof ApiError && e.status === 403 && typeof e.detail === "object" && e.detail !== null
+        && (e.detail as Record<string, unknown>).code === "email_not_verified") {
+        throw new EmailNotVerifiedError();
+      }
       throw e;
     }
+  },
+  /** Self-signup (student role only). The server emails a 6-digit
+   *  verification code; the account cannot log in until it is confirmed. */
+  register(fullName: string, email: string, password: string): Promise<MessageResponse> {
+    return request<MessageResponse>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ full_name: fullName, email, password }),
+    });
+  },
+  /** Confirm the emailed 6-digit verification code. */
+  verifyEmail(email: string, code: string): Promise<MessageResponse> {
+    return request<MessageResponse>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
+    });
+  },
+  /** Ask the server to email a fresh verification code (60s cooldown
+   *  server-side; the response is the same either way). */
+  resendVerification(email: string): Promise<MessageResponse> {
+    return request<MessageResponse>("/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
   },
   /** Complete an MFA-challenged login with the 6-digit authenticator code. */
   async verifyMfa(mfaToken: string, totpCode: string): Promise<TokenResponse> {
@@ -124,6 +189,21 @@ export const api = {
     clearTokens();
   },
   me(): Promise<UserMe> { return request<UserMe>("/auth/me"); },
+  /** Admin only: tenant-scoped user list for Users & Roles. */
+  listUsers(): Promise<AdminUser[]> { return request<AdminUser[]>("/admin/users"); },
+  /** Admin only: replace a user's role set (how BASR/supervisor/etc.
+   *  roles are granted to self-signed-up accounts). */
+  updateUserRoles(userId: string, roles: string[]): Promise<AdminUser> {
+    return request<AdminUser>(`/admin/users/${userId}/roles`, {
+      method: "PATCH", body: JSON.stringify({ roles }),
+    });
+  },
+  /** Admin only: disable / re-enable an account. */
+  setUserActive(userId: string, isActive: boolean): Promise<AdminUser> {
+    return request<AdminUser>(`/admin/users/${userId}`, {
+      method: "PATCH", body: JSON.stringify({ is_active: isActive }),
+    });
+  },
   listCases(page = 1, pageSize = 20): Promise<CaseOut[]> { return request<CaseOut[]>(`/research-cases?page=${page}&page_size=${pageSize}`); },
   getCase(id: string): Promise<CaseOut> { return request<CaseOut>(`/research-cases/${id}`); },
   listStages(): Promise<StageOut[]> { return request<StageOut[]>("/workflows/default/stages"); },
@@ -210,7 +290,10 @@ export const api = {
 };
 
 export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string; description: string }[] = [
-  { group: "auth", method: "POST", path: "/api/v1/auth/login", description: "Login with email + password, returns a JWT bearer token." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/login", description: "Login with email + password, returns a JWT bearer token. Unverified self-signup accounts get 403 email_not_verified." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/register", description: "Self-signup (student role only); emails a 6-digit verification code. Account cannot log in until verified." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/verify-email", description: "Confirm the emailed 6-digit verification code (15-min expiry, max 5 tries)." },
+  { group: "auth", method: "POST", path: "/api/v1/auth/resend-verification", description: "Re-issue a verification code by email (60s cooldown, no account enumeration)." },
   { group: "auth", method: "GET", path: "/api/v1/auth/me", description: "Current user profile and roles." },
   { group: "research-cases", method: "GET", path: "/api/v1/research-cases", description: "List research cases (paginated, role- and tenant-scoped)." },
   { group: "research-cases", method: "GET", path: "/api/v1/research-cases/{case_id}/capabilities", description: "Per-record capabilities: allowedActions + blockedActions with reasons for this case and caller." },
@@ -255,7 +338,10 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "notifications", method: "POST", path: "/api/v1/notifications/whatsapp/webhook-verify", description: "Verify the WhatsApp webhook (Meta verification)." },
   { group: "analytics", method: "GET", path: "/api/v1/analytics/overview", description: "Pipeline overview metrics." },
   { group: "audit", method: "GET", path: "/api/v1/audit/logs", description: "List audit log entries." },
-  { group: "admin", method: "POST", path: "/api/v1/admin/users", description: "Create a user." },
+  { group: "admin", method: "POST", path: "/api/v1/admin/users", description: "Create a user (admin-created accounts are verified immediately)." },
+  { group: "admin", method: "GET", path: "/api/v1/admin/users", description: "List tenant users with roles and verified/active status (admin only)." },
+  { group: "admin", method: "PATCH", path: "/api/v1/admin/users/{user_id}/roles", description: "Replace a user's role set (admin only; cannot remove own University Admin role)." },
+  { group: "admin", method: "PATCH", path: "/api/v1/admin/users/{user_id}", description: "Disable / re-enable an account (admin only; cannot disable self)." },
   { group: "admin", method: "GET", path: "/api/v1/admin/roles", description: "List roles." },
   { group: "admin", method: "GET", path: "/api/v1/admin/integrations", description: "List integration settings (WhatsApp / Email / Turnitin / DOI)." },
 ];

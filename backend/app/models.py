@@ -111,6 +111,13 @@ class User(Base, _TenantMixin):
     mfa_secret_enc = Column(Text, nullable=True)
     # JSON list of SHA-256 hashes of one-time recovery codes.
     mfa_recovery_hashes = Column(Text, nullable=True)
+    # --- Self-signup email verification (migration 0007) ---
+    # SHA-256 hex of "<user_id>:<6-digit code>"; the code itself is only
+    # ever emailed, never stored. Cleared on successful verification.
+    verification_code_hash = Column(String(255), nullable=True)
+    verification_expires_at = Column(DateTime(timezone=True), nullable=True)
+    verification_attempts = Column(Integer, default=0, server_default="0", nullable=False)
+    verification_last_sent_at = Column(DateTime(timezone=True), nullable=True)
     roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan",
                          foreign_keys="UserRole.user_id")
 

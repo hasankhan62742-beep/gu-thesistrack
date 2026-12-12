@@ -1,10 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, can } from "@/lib/store";
 import { FACULTIES, DEPARTMENTS, PROGRAMS, DEMO_ACCOUNTS, POLICY_DOC } from "@/lib/seed";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Denied } from "@/components/ui";
-import { Settings, Save } from "lucide-react";
+import { Settings, Save, Loader2, Pencil } from "lucide-react";
+import { api as apiClient, isLiveBackend, ApiError, ALL_ROLE_NAMES, ROLE_LABELS, type AdminUser } from "@/lib/api-client";
 
 export default function AdminPage() {
   const store = useStore();
@@ -12,6 +13,44 @@ export default function AdminPage() {
   const [tab, setTab] = useState<"settings" | "structure" | "users" | "workflow" | "policy" | "integrations">("settings");
   const [stageEdits, setStageEdits] = useState<Record<string, { name: string; slaDays: number }>>({});
   const [saved, setSaved] = useState("");
+  const [liveUsers, setLiveUsers] = useState<AdminUser[] | null>(null);
+  const [usersError, setUsersError] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [roleDraft, setRoleDraft] = useState<string[]>([]);
+  const [usersBusy, setUsersBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isLiveBackend || tab !== "users" || liveUsers !== null) return;
+    apiClient.listUsers()
+      .then(setLiveUsers)
+      .catch((e) => setUsersError(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "Could not load users."));
+  }, [tab, liveUsers]);
+
+  const refreshUsers = () => { setLiveUsers(null); setUsersError(""); };
+
+  const saveRoles = async (u: AdminUser) => {
+    if (roleDraft.length === 0) { setUsersError("Select at least one role."); return; }
+    setUsersBusy(true); setUsersError("");
+    try {
+      const updated = await apiClient.updateUserRoles(u.id, roleDraft);
+      setLiveUsers((rows) => (rows ?? []).map((r) => (r.id === u.id ? updated : r)));
+      setEditingId(null);
+      setSaved(`Roles updated for ${u.email}.`);
+    } catch (e) {
+      setUsersError(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "Could not update roles.");
+    } finally { setUsersBusy(false); }
+  };
+
+  const toggleActive = async (u: AdminUser) => {
+    setUsersBusy(true); setUsersError("");
+    try {
+      const updated = await apiClient.setUserActive(u.id, !u.is_active);
+      setLiveUsers((rows) => (rows ?? []).map((r) => (r.id === u.id ? updated : r)));
+      setSaved(`${u.email} ${updated.is_active ? "enabled" : "disabled"}.`);
+    } catch (e) {
+      setUsersError(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "Could not update the account.");
+    } finally { setUsersBusy(false); }
+  };
 
   const saveStage = (id: string) => {
     const e = stageEdits[id];
@@ -82,17 +121,82 @@ export default function AdminPage() {
       ) : null}
 
       {tab === "users" ? (
-        <Card className="mt-4">
-          <CardHeader title="Users & Roles" sub={`${DEMO_ACCOUNTS.length} demo accounts · 12 roles · demo password demo123 for all`} />
-          <ul className="divide-y divide-slate-100 px-5">
-            {DEMO_ACCOUNTS.map((a) => (
-              <li key={a.username} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-                <span><span className="font-medium text-navy-900">{a.name}</span> <span className="text-muted">· {a.email}</span></span>
-                <span><Badge tone="indigo">{a.roleLabel}</Badge> <span className="ml-2 font-mono text-xs text-muted">{a.username}</span></span>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        isLiveBackend ? (
+          <Card className="mt-4">
+            <CardHeader title="Users & Roles" sub="Everyone signs up themselves as a student — grant BASR, supervisor and other roles here" />
+            {usersError ? <p role="alert" className="mx-5 mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{usersError}</p> : null}
+            {liveUsers === null && !usersError ? (
+              <p className="flex items-center gap-2 px-5 py-6 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading users…</p>
+            ) : liveUsers !== null && liveUsers.length === 0 ? (
+              <p className="px-5 py-6 text-sm text-muted">No users yet.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 px-5">
+                {(liveUsers ?? []).map((u) => (
+                  <li key={u.id} className="py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <span className="font-medium text-navy-900">{u.full_name}</span>
+                        <span className="text-muted"> · {u.email}</span>
+                        {store.user?.email === u.email ? <span className="ml-2 text-xs font-medium text-emerald-700">(you)</span> : null}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        {u.roles.map((r) => <Badge key={r} tone="indigo">{ROLE_LABELS[r] ?? r}</Badge>)}
+                        <Badge tone={u.is_verified ? "green" : "amber"}>{u.is_verified ? "Verified" : "Unverified"}</Badge>
+                        <Badge tone={u.is_active ? "green" : "red"}>{u.is_active ? "Active" : "Disabled"}</Badge>
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Btn variant="secondary" disabled={usersBusy} onClick={() => { setEditingId(editingId === u.id ? null : u.id); setRoleDraft(u.roles); }}>
+                        <Pencil className="h-4 w-4" /> Edit roles
+                      </Btn>
+                      <Btn variant="secondary" disabled={usersBusy || store.user?.email === u.email} onClick={() => toggleActive(u)}>
+                        {u.is_active ? "Disable" : "Enable"}
+                      </Btn>
+                    </div>
+                    {editingId === u.id ? (
+                      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {ALL_ROLE_NAMES.map((r) => (
+                            <label key={r} className="flex items-center gap-2 text-sm text-navy-900">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 accent-emerald-700"
+                                checked={roleDraft.includes(r)}
+                                onChange={(ev) => setRoleDraft(ev.target.checked ? [...roleDraft, r] : roleDraft.filter((x) => x !== r))}
+                              />
+                              {ROLE_LABELS[r]}
+                            </label>
+                          ))}
+                        </div>
+                        <div className="mt-3 flex gap-2">
+                          <Btn disabled={usersBusy} onClick={() => saveRoles(u)}>
+                            {usersBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save roles
+                          </Btn>
+                          <Btn variant="secondary" disabled={usersBusy} onClick={() => setEditingId(null)}>Cancel</Btn>
+                        </div>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="border-t border-slate-100 px-5 py-3 text-xs text-muted">
+              Role changes are audit-logged. <button type="button" onClick={refreshUsers} className="font-medium text-emerald-700 hover:underline">Refresh list</button>
+            </p>
+          </Card>
+        ) : (
+          <Card className="mt-4">
+            <CardHeader title="Users & Roles" sub={`${DEMO_ACCOUNTS.length} demo accounts · 12 roles · demo password demo123 for all`} />
+            <ul className="divide-y divide-slate-100 px-5">
+              {DEMO_ACCOUNTS.map((a) => (
+                <li key={a.username} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                  <span><span className="font-medium text-navy-900">{a.name}</span> <span className="text-muted">· {a.email}</span></span>
+                  <span><Badge tone="indigo">{a.roleLabel}</Badge> <span className="ml-2 font-mono text-xs text-muted">{a.username}</span></span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )
       ) : null}
 
       {tab === "workflow" ? (

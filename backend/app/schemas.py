@@ -30,6 +30,65 @@ class TokenResponse(BaseModel):
     mfa_setup_required: bool = False
 
 
+class RegisterRequest(BaseModel):
+    """Self-signup (student role only). Email is normalised to lowercase;
+    the password must satisfy the strong-password policy."""
+    full_name: str = Field(min_length=2, max_length=255)
+    email: EmailStr
+    password: str
+
+    @field_validator("full_name")
+    @classmethod
+    def _trim_name(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError("Full name is required.")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("password")
+    @classmethod
+    def _strong_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
+
+
+class VerifyEmailRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("code")
+    @classmethod
+    def _digits_only(cls, v: str) -> str:
+        v = v.strip()
+        if not v.isdigit():
+            raise ValueError("Verification code must be 6 digits.")
+        return v
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class MessageResponse(BaseModel):
+    message: str
+    email: str
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 
@@ -98,6 +157,25 @@ class UserOut(BaseModel):
     is_active: bool = True
     mfa_enabled: bool = False
     mfa_setup_required: bool = False
+
+
+class AdminUserOut(BaseModel):
+    """One row of the admin Users & Roles table."""
+    id: str
+    full_name: str
+    email: str
+    roles: list[str] = []
+    is_active: bool = True
+    is_verified: bool = False
+    created_at: datetime | None = None
+
+
+class UpdateUserRolesRequest(BaseModel):
+    roles: list[str] = Field(min_length=1)
+
+
+class UpdateUserActiveRequest(BaseModel):
+    is_active: bool
 
 
 # --- cases / workflow -------------------------------------------------------

@@ -5,7 +5,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { pushToast } from "./toast";
-import { api as apiClient, isLiveBackend, decodeJwtPayload, MfaRequiredError, type TokenResponse } from "./api-client";
+import { api as apiClient, isLiveBackend, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, type TokenResponse } from "./api-client";
 import {
   CASES, SECOND_TENANT_CASES, STAGES, COMPLIANCE_RULES, SEED_NOTIFICATIONS,
   BASR_MEETING, DEMO_ACCOUNTS, EXAMINER_ASSIGNMENTS,
@@ -148,7 +148,7 @@ export function can(state: StoreState, action: string): boolean {
 interface StoreApi extends StoreState {
   login: (username: string, password: string) => { ok: boolean; error?: string };
   /** Real JWT login against the API (live mode only). */
-  loginLive: (email: string, password: string) => Promise<{ ok: boolean; error?: string; mfaRequired?: boolean; mfaToken?: string }>;
+  loginLive: (email: string, password: string) => Promise<{ ok: boolean; error?: string; mfaRequired?: boolean; mfaToken?: string; emailNotVerified?: boolean }>;
   /** Complete an MFA-challenged live login with the 6-digit TOTP code. */
   verifyMfaLive: (mfaToken: string, totpCode: string, email: string) => Promise<{ ok: boolean; error?: string }>;
   /** Pull cases/notifications/progress/meetings/tickets/documents from the API. */
@@ -257,6 +257,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ok: true };
         } catch (e) {
           if (e instanceof MfaRequiredError) return { ok: false, mfaRequired: true, mfaToken: e.mfaToken };
+          if (e instanceof EmailNotVerifiedError) return { ok: false, emailNotVerified: true, error: e.message };
           return { ok: false, error: e instanceof Error ? e.message : "Login failed." };
         }
       },

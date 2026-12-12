@@ -50,7 +50,8 @@ def build_client():
 
     def _user(uid, email, password, tenant, role_names):
         u = models.User(id=uid, email=email, password_hash=hash_password(password),
-                        full_name=email.split("@")[0], tenant_id=tenant)
+                        full_name=email.split("@")[0], tenant_id=tenant,
+                        is_active=True, is_verified=True)
         db.add(u)
         db.flush()
         for rn in role_names:

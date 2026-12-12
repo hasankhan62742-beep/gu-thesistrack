@@ -89,6 +89,22 @@ class NotificationService:
                             title=title, body=body, status="failed",
                             detail=f"Unknown EMAIL_PROVIDER={EMAIL_PROVIDER!r} — message NOT sent.")
 
+    def send_transactional_email(self, email: str, subject: str, body: str) -> NotificationRecord:
+        """Send a transactional auth email (e.g. a verification code).
+
+        Unlike notification sends, this is NOT gated by NOTIFICATION_MODE:
+        a verification code that is only "simulated" would lock the user
+        out of the account they just created. It still requires the real
+        provider to be configured (EMAIL_PROVIDER=resend + RESEND_API_KEY
+        + EMAIL_FROM); when it is not, the record says so honestly and
+        delivery is never claimed."""
+        if EMAIL_PROVIDER == "resend":
+            return self._send_email_resend(email, "auth_verification", subject, body)
+        return self._record(event_type="auth_verification", channel="email",
+                            recipient=email, title=subject, body=body,
+                            status="failed",
+                            detail="Email provider not configured (EMAIL_PROVIDER) — message NOT sent.")
+
     def send_email_via_outbox(self, db, tenant_id: str, email: str, event_type: str,
                             title: str, body: str, dedup_key: str | None = None):
         """Enqueue an email in the transactional outbox (borrow #5) instead

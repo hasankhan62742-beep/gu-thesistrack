@@ -1,11 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useStore } from "@/lib/store";
 import { DEMO_ACCOUNTS } from "@/lib/seed";
-import { isLiveBackend } from "@/lib/api-client";
+import { isLiveBackend, api as apiClient } from "@/lib/api-client";
 import { Card, Btn, Field, inputCls } from "@/components/ui";
 import { LogIn, ShieldAlert, Eye, EyeOff, Loader2 } from "lucide-react";
 
@@ -25,6 +25,16 @@ export default function LoginPage() {
   // second factor (admin / BASR / ORIC roles with TOTP enrolled).
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [totp, setTotp] = useState("");
+  // Self-signup account whose email is not verified yet (403 from login).
+  const [emailNotVerified, setEmailNotVerified] = useState(false);
+  const [verifiedNotice, setVerifiedNotice] = useState(false);
+
+  useEffect(() => {
+    // Arriving from /register after a successful verification.
+    if (new URLSearchParams(window.location.search).get("verified") === "1") {
+      setVerifiedNotice(true);
+    }
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,6 +54,10 @@ export default function LoginPage() {
         setMfaToken(r.mfaToken);
         setTotp("");
         setLoading(false);
+      } else if (r.emailNotVerified) {
+        setLoading(false);
+        setEmailNotVerified(true);
+        setError(r.error ?? "Please verify your email first.");
       } else {
         setLoading(false);
         setError(r.error ?? "Login failed.");
@@ -82,6 +96,13 @@ export default function LoginPage() {
     if (!forgotEmail.includes("@")) { setForgotMsg("Enter a valid email address."); return; }
     if (isLiveBackend) { setForgotMsg("Password reset is not available in this build yet — contact your university admin to reset your password. No reset link was sent."); return; }
     setForgotMsg("Demo only: password reset is not available in this build — email is NOT configured and no reset link was sent. All demo accounts use the password demo123.");
+  };
+
+  // Unverified self-signup account: resend the code, then go to code entry.
+  const goVerify = async () => {
+    setLoading(true);
+    try { await apiClient.resendVerification(username.trim().toLowerCase()); } catch { /* code screen still lets them resend */ }
+    router.push(`/register?email=${encodeURIComponent(username.trim().toLowerCase())}&step=verify`);
   };
 
   const roles = DEMO_ACCOUNTS.filter((a) => !a.username.startsWith("stu") && !a.username.startsWith("sup"));
@@ -139,7 +160,13 @@ export default function LoginPage() {
                   </button>
                 </div>
               </Field>
+              {verifiedNotice ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Email verified — you can now sign in.</p> : null}
               {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+              {emailNotVerified ? (
+                <Btn type="button" variant="secondary" className="w-full justify-center" disabled={loading} onClick={goVerify}>
+                  Resend verification code
+                </Btn>
+              ) : null}
               <Btn type="submit" className="w-full justify-center" disabled={loading}>
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
                 {loading ? "Signing in…" : isLiveBackend ? "Sign in" : "Sign in (demo)"}
@@ -147,6 +174,11 @@ export default function LoginPage() {
               <p className="text-center text-sm">
                 <button type="button" onClick={() => setForgot(true)} className="font-medium text-emerald-700 hover:underline">Forgot password?</button>
               </p>
+              {isLiveBackend ? (
+                <p className="text-center text-sm text-muted">
+                  New here? <Link href="/register" className="font-medium text-emerald-700 hover:underline">Create account</Link>
+                </p>
+              ) : null}
             </form>
             )
           ) : (
@@ -161,7 +193,7 @@ export default function LoginPage() {
             </form>
           )}
           <p className="mt-3 text-center text-xs text-muted">
-            <Link href="/" className="text-emerald-700 hover:underline">Back to landing</Link> · {isLiveBackend ? "Real accounts only — ask your admin for an account." : "No real accounts exist in this demo."}
+            <Link href="/" className="text-emerald-700 hover:underline">Back to landing</Link>{isLiveBackend ? <> · <Link href="/register" className="text-emerald-700 hover:underline">Create account</Link></> : " · No real accounts exist in this demo."}
           </p>
         </Card>
 
