@@ -85,7 +85,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/notifications", label: "Notifications", icon: Bell, roles: "all" },
       { href: "/tickets", label: "Support Tickets", icon: LifeBuoy, roles: "all" },
       { href: "/audit", label: "Audit Logs", icon: ScrollText, roles: ["super_admin", "university_admin", "basr_director"] },
-      { href: "/admin", label: "Settings", icon: Settings, roles: ["super_admin", "university_admin"] },
+      { href: "/admin", label: "Admin", icon: Settings, roles: ["super_admin", "university_admin"] },
       { href: "/qa", label: "QA Checks", icon: FlaskConical, roles: "all" },
       { href: "/docs", label: "Docs & Schema", icon: BookMarked, roles: "all" },
     ],
