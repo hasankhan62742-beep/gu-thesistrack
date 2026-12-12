@@ -1,7 +1,8 @@
 "use client";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases } from "@/lib/store";
-import { DEPARTMENTS, PROGRAMS, SUPERVISORS, STUDENTS } from "@/lib/seed";
+import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
+import { isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Badge } from "@/components/ui";
 
 export default function OricPage() {
@@ -9,19 +10,17 @@ export default function OricPage() {
   const cases = visibleCases(store);
   const deptCounts = DEPARTMENTS.map((d) => ({ dept: d, n: cases.filter((c) => c.departmentId === d.id).length }));
   const programCounts = PROGRAMS.map((p) => ({ prog: p, n: cases.filter((c) => c.programId === p.id).length }));
-  const workload = SUPERVISORS.map((s) => ({ sup: s, n: cases.filter((c) => c.supervisorId === s.id).length }));
-  const activeScholars = store.tenantId === "gu-tenant-001" ? STUDENTS.length : 3;
 
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">ORIC Workspace</h1>
-      <p className="mt-1 text-sm text-muted">Office of Research, Innovation &amp; Commercialization — portfolio overview computed live from the demo seed and local state.</p>
+      <p className="mt-1 text-sm text-muted">Office of Research, Innovation &amp; Commercialization — portfolio overview computed from live records.</p>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { label: "Active research cases", value: String(cases.length) },
-          { label: "Active scholars (demo)", value: String(activeScholars) },
-          { label: "Supervisors (demo)", value: String(SUPERVISORS.length) },
+          { label: "Departments", value: String(DEPARTMENTS.length) },
+          { label: "Programmes", value: String(PROGRAMS.length) },
           { label: "Avg. progress", value: cases.length ? `${Math.round(cases.reduce((a, c) => a + c.progressPercent, 0) / cases.length)}%` : "—" },
         ].map((m) => (
           <Card key={m.label} className="p-5">
@@ -55,21 +54,14 @@ export default function OricPage() {
       </div>
 
       <Card className="mt-4">
-        <CardHeader title="Supervisor workload" sub="Assigned cases per supervisor (max 8 in the demo seed)" />
-        <ul className="divide-y divide-slate-100 px-5">
-          {workload.map(({ sup, n }) => (
-            <li key={sup.id} className="flex items-center justify-between py-3 text-sm">
-              <span className="text-navy-900">{sup.name} — {sup.designation}</span>
-              <span className="text-muted">{n} / {sup.maxStudents} scholars</span>
-            </li>
-          ))}
-        </ul>
+        <CardHeader title="Supervisor workload" sub="Assigned cases per supervisor" />
+        <p className="px-5 py-4 text-sm text-muted">Supervisor assignments will appear here once cases are assigned in the live system.</p>
       </Card>
 
       <Card className="mt-4">
-        <CardHeader title="Publications metadata" sub="Demo note — no real publications are recorded in the seed" />
+        <CardHeader title="Publications metadata" sub="No publications recorded yet" />
         <p className="px-5 py-4 text-sm text-slate-600">
-          The demo seed contains no publication records, so this section honestly shows none. In production, publications
+          No publication records exist in the live system yet. In production, publications
           linked to each case (title, journal, year, DOI) would appear here, with DOI verification only via a configured
           metadata service — a DOI alone never proves authenticity.
         </p>

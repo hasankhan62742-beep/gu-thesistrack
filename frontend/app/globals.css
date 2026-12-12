@@ -4,11 +4,11 @@
 
 /* GU ThesisTrack design tokens — see tailwind.config.js */
 :root {
-  --navy: #10243a;
-  --navy-deep: #0b1929;
-  --emerald: #176b50;
-  --emerald-2: #23835f;
-  --gold: #c49a45;
+  --navy: #192f59;
+  --navy-deep: #0f1e3a;
+  --emerald: #1e7a46;
+  --emerald-2: #3db166;
+  --gold: #ef7f22;
   --bg: #f3f6f8;
   --surface: #ffffff;
   --text: #172638;
@@ -21,9 +21,10 @@
 }
 
 html { scroll-behavior: smooth; }
-body { background: var(--bg); color: var(--text); font-size: 15px; }
+body { background: var(--bg); color: var(--text); font-size: 15px; overflow-x: clip; }
+img, svg, video { max-width: 100%; }
 input, select, textarea { outline: none; }
-input:focus, select:focus, textarea:focus { border-color: var(--emerald); box-shadow: 0 0 0 2px rgba(23, 107, 80, 0.15); }
+input:focus, select:focus, textarea:focus { border-color: var(--emerald); box-shadow: 0 0 0 2px rgba(61, 177, 102, 0.18); }
 
 /* Tabular numerals for stats and dates */
 .tnum { font-variant-numeric: tabular-nums; }

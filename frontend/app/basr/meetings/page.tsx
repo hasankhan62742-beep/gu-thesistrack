@@ -2,9 +2,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore } from "@/lib/store";
 import { BASR_MEETING } from "@/lib/seed";
-import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, LiveEmpty } from "@/components/ui";
 import { CalendarDays } from "lucide-react";
 
 interface Meeting { id: string; ref: string; date: string; venue: string; chair: string; status: string; agenda: string[]; }
@@ -33,6 +34,14 @@ export default function BasrMeetingsPage() {
     setAgendaText("");
   };
 
+  if (isLiveBackend) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">BASR Meetings</h1>
+        <div className="mt-5"><LiveEmpty title="No records yet" sub="BASR meetings will appear here once they are scheduled in the live system." /></div>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">BASR Meetings</h1>

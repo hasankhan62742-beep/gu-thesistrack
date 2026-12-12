@@ -1,16 +1,13 @@
-// GU ThesisTrack — client-side demo store.
-// React context + localStorage persistence under key gu-thesistrack-v1.
-// All demo state lives here; every page reads from this store, not from
-// separate hard-coded copies. Demo only — no real auth, no real sends.
+// GU ThesisTrack — client store. Live mode: data comes from the API and
+// is kept in memory only (never persisted, never mixed with demo data).
+// Demo mode (explicit NEXT_PUBLIC_DEMO_MODE=1, no live backend): the
+// fictional seed is dynamically imported and persisted locally.
 "use client";
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { pushToast } from "./toast";
-import { api as apiClient, isLiveBackend, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, type TokenResponse } from "./api-client";
-import {
-  CASES, SECOND_TENANT_CASES, STAGES, COMPLIANCE_RULES, SEED_NOTIFICATIONS,
-  BASR_MEETING, DEMO_ACCOUNTS, EXAMINER_ASSIGNMENTS,
-  type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule,
-} from "./seed";
+import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse } from "./api-client";
+import { STAGES, COMPLIANCE_RULES, type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule } from "./catalog";
+export interface DemoAccount { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string }
 
 export const STORE_KEY = "gu-thesistrack-v1";
 
@@ -40,6 +37,8 @@ export interface StoreState {
   demoLoaded: boolean;
   /** Case refs from the real GET /basr/queue endpoint (live mode only). */
   liveBasrQueueRefs: string[];
+  /** Demo-mode examiner assignment case ids (empty in live mode). */
+  examinerCaseIds: string[];
   cases: ResearchCase[];
   stages: WorkflowStage[];
   rules: ComplianceRule[];
@@ -60,51 +59,19 @@ export interface StoreState {
   deniedAttempts: number;
 }
 
-const seedNotifications: AppNotification[] = SEED_NOTIFICATIONS.map((n, i) => ({
-  id: n.id, userId: n.userId, caseId: n.caseId, caseRef: CASES.find((c) => c.id === n.caseId)?.caseRef,
-  eventType: n.eventType, channel: n.channel, title: n.title, body: n.body,
-  status: n.status, read: false, createdAt: `2026-11-${10 + i}T09:00:00`, simulated: false,
-}));
-
 function initialState(): StoreState {
-  // Production starts EMPTY: no cases, no notifications, no tickets.
-  // Fictional demo data is loaded only when the user explicitly chooses
-  // "Load demo data" (loadDemoData). Stages/rules are configuration, not
-  // data, so they come from the code catalogue.
+  // Always starts EMPTY: no cases, no notifications, no tickets.
+  // Live data is synced from the API; fictional demo data loads only via
+  // explicit demo mode. Stages/rules are configuration from the catalogue.
   return {
-    user: null, tenantId: "gu-tenant-001", live: false, demoLoaded: false, liveBasrQueueRefs: [],
-    cases: [],
-    stages: STAGES, rules: COMPLIANCE_RULES,
+    user: null, tenantId: "gu-tenant-001", live: false, demoLoaded: false,
+    liveBasrQueueRefs: [], examinerCaseIds: [],
+    cases: [], stages: STAGES, rules: COMPLIANCE_RULES,
     documents: [], submissions: [], progressReports: [], meetings: [], vivas: [],
-    basrDecisions: [],
-    notifications: [],
-    tickets: [],
-    audit: [],
+    basrDecisions: [], notifications: [], tickets: [], audit: [],
     evaluations: [], similarityReports: [], comments: [],
     escalation: { supervisorReviewDays: 14, basrQueueDays: 21, vivaSchedulingDays: 21, deadlineWarningDays: 3 },
     basrCounter: 1, deniedAttempts: 0,
-  };
-}
-
-/** The fictional demo seed — used ONLY via the explicit "Load demo data"
- *  action (demo mode, NEXT_PUBLIC_API_URL unset). Never auto-loaded. */
-function seedState(): StoreState {
-  return {
-    user: null, tenantId: "gu-tenant-001", live: false, demoLoaded: true, liveBasrQueueRefs: [],
-    cases: [...CASES, ...SECOND_TENANT_CASES],
-    stages: STAGES, rules: COMPLIANCE_RULES,
-    documents: [], submissions: [], progressReports: [], meetings: [], vivas: [],
-    basrDecisions: [{
-      id: "basr-dec-001", caseId: "case-06", caseRef: "TT-GU-DEMO-006", meetingRef: BASR_MEETING.meetingRef,
-      decision: "approved_with_conditions", approvalRef: "GU-BASR/DEMO/2026/01",
-      decisionMaker: "Director BASR (demo)", remarks: "Demo decision on fictional case — not a real university approval.", date: "2026-11-19",
-    }],
-    notifications: seedNotifications,
-    tickets: [{ id: "tkt-001", subject: "Demo: synopsis upload guidance", category: "Documents", status: "open", createdBy: "Sara Demo (fictional)", createdAt: "2026-11-20T10:00:00", messages: [{ by: "Sara Demo (fictional)", text: "Demo ticket: where do I upload my synopsis?", at: "2026-11-20T10:00:00" }] }],
-    audit: [{ id: "aud-seed", at: "2026-11-19T09:00:00", actor: "System (demo seed)", role: "system", action: "seed_loaded", detail: "Demo seed loaded: 15 GU cases, 25 scholars, 8 supervisors, 10 compliance rules." }],
-    evaluations: [], similarityReports: [], comments: [],
-    escalation: { supervisorReviewDays: 14, basrQueueDays: 21, vivaSchedulingDays: 21, deadlineWarningDays: 3 },
-    basrCounter: 2, deniedAttempts: 0,
   };
 }
 
@@ -118,9 +85,8 @@ export function visibleCases(state: StoreState): ResearchCase[] {
   if (!u) return [];
   if (u.role === "student" && u.studentId) return tenantCases.filter((c) => c.studentId === u.studentId);
   if (u.role === "supervisor" && u.supervisorId) return tenantCases.filter((c) => c.supervisorId === u.supervisorId);
-  if (u.role === "external_examiner") {
-    const ids = EXAMINER_ASSIGNMENTS.map((a) => a.caseId);
-    return tenantCases.filter((c) => ids.includes(c.id));
+  if (u.role === "external_examiner" && !state.live) {
+    return tenantCases.filter((c) => state.examinerCaseIds.includes(c.id));
   }
   return tenantCases;
 }
@@ -146,7 +112,7 @@ export function can(state: StoreState, action: string): boolean {
 }
 
 interface StoreApi extends StoreState {
-  login: (username: string, password: string) => { ok: boolean; error?: string };
+  login: (username: string, password: string, accounts?: DemoAccount[]) => { ok: boolean; error?: string };
   /** Real JWT login against the API (live mode only). */
   loginLive: (email: string, password: string) => Promise<{ ok: boolean; error?: string; mfaRequired?: boolean; mfaToken?: string; emailNotVerified?: boolean }>;
   /** Complete an MFA-challenged live login with the 6-digit TOTP code. */
@@ -156,9 +122,9 @@ interface StoreApi extends StoreState {
   /** Upload a real file to the API (live mode only). Returns the server verdict. */
   uploadDocumentLive: (file: File, caseId: string, category: string) => Promise<{ ok: boolean; error?: string }>;
   /** Explicit opt-in (demo mode only): load the fictional seed. Never automatic. */
-  loadDemoData: () => void;
+  loadDemoData: () => Promise<void>;
   logout: () => void;
-  switchRole: (username: string) => void;
+  switchRole: (username: string, accounts?: DemoAccount[]) => void;
   switchTenant: (tenantId: string) => void;
   resetDemo: () => void;
   logAudit: (action: string, detail: string, caseRef?: string) => void;
@@ -191,33 +157,47 @@ const StoreContext = createContext<StoreApi | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<StoreState>(initialState);
   const [hydrated, setHydrated] = useState(false);
+  const apiRef = useRef<StoreApi | null>(null);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as StoreState;
-        // Live mode: a persisted demo user is not a session — the JWT lives
-        // in sessionStorage and dies with the tab. Without it, sign out.
-        if (isLiveBackend && typeof window !== "undefined" && !window.sessionStorage.getItem("tt_token")) {
-          setState({ ...initialState(), stages: parsed.stages?.length ? parsed.stages : STAGES, rules: parsed.rules?.length ? parsed.rules : COMPLIANCE_RULES });
-        } else {
+        if (isLiveBackend) {
+          // Live mode: restore ONLY the session identity (and only with a
+          // JWT present). Collections always start empty and are refilled
+          // from the API — demo/local rows can never leak into live mode.
+          if (window.sessionStorage.getItem("tt_token") && parsed.user) {
+            setState({ ...initialState(), user: parsed.user, tenantId: parsed.tenantId, live: true });
+            void apiRef.current?.syncLiveData();
+          }
+        } else if (isDemoMode) {
           setState({ ...initialState(), ...parsed, stages: parsed.stages?.length ? parsed.stages : STAGES, rules: parsed.rules?.length ? parsed.rules : COMPLIANCE_RULES });
         }
       }
-    } catch { /* corrupted demo state: start fresh */ }
+    } catch { /* corrupted local state: start fresh */ }
     setHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (hydrated) { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* storage full/blocked */ } }
+    if (!hydrated) return;
+    try {
+      if (isLiveBackend) {
+        // Persist only who is signed in; live records stay in memory.
+        localStorage.setItem(STORE_KEY, JSON.stringify({ user: state.user, tenantId: state.tenantId, live: state.live }));
+      } else if (isDemoMode) {
+        localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      }
+    } catch { /* storage full/blocked */ }
   }, [state, hydrated]);
 
   const api = useMemo<StoreApi>(() => {
     const now = () => new Date().toISOString();
     const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
     const pushAudit = (s: StoreState, action: string, detail: string, caseRef?: string): StoreState => ({
-      ...s, audit: [{ id: uid("aud"), at: now(), actor: s.user?.name ?? "Anonymous (demo)", role: s.user?.role ?? "none", action, caseRef, detail }, ...s.audit],
+      ...s, audit: [{ id: uid("aud"), at: now(), actor: s.user?.name ?? "Anonymous", role: s.user?.role ?? "none", action, caseRef, detail }, ...s.audit],
     });
     /** Shared tail of a successful live login (password-only or after MFA):
      *  builds the session user from the JWT claims + /auth/me and records
@@ -226,23 +206,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const claims = decodeJwtPayload(tok.access_token);
       const me = await apiClient.me().catch(() => null);
       const roles = (Array.isArray(claims.roles) ? claims.roles : tok.roles) as string[];
-      const role = (roles.find((r) => DEMO_ACCOUNTS.some((a) => a.role === r)) ?? roles[0] ?? "student") as RoleId;
-      const acc = DEMO_ACCOUNTS.find((a) => a.role === role);
+      const role = (roles[0] ?? "student") as RoleId;
       const name = (me?.full_name && me.full_name !== me.email ? me.full_name : null)
         ?? email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
       const user: SessionUser = {
-        username: email.trim(), role, roleLabel: acc?.roleLabel ?? role.replace(/_/g, " "),
+        username: email.trim(), role, roleLabel: ROLE_LABELS[role] ?? role.replace(/_/g, " "),
         name, email: email.trim(),
         studentId: typeof claims.student_id === "string" ? claims.student_id : undefined,
       };
-      setState((s) => pushAudit({ ...s, user, tenantId: tok.tenant_id, live: true, demoLoaded: false },
+      setState(() => pushAudit({ ...initialState(), user, tenantId: tok.tenant_id, live: true, demoLoaded: false },
         "login", `Live login as ${user.roleLabel} (${email.trim()}). Real JWT auth.`));
     };
     const built: StoreApi = {
       ...state,
-      login: (username, password) => {
-        if (isLiveBackend) return { ok: false, error: "Live mode: sign in with your university email and password (real JWT login), not a demo account." };
-        const acc = DEMO_ACCOUNTS.find((a) => a.username === username.trim().toLowerCase());
+      login: (username, password, accounts) => {
+        if (!isDemoMode) return { ok: false, error: "Sign in with your university email and password." };
+        const acc = (accounts ?? []).find((a) => a.username === username.trim().toLowerCase());
         if (!acc) return { ok: false, error: "Unknown demo account. Pick one from the list on the login page." };
         if (password !== "demo123") return { ok: false, error: "Wrong demo password. All demo accounts use demo123." };
         const user: SessionUser = { username: acc.username, role: acc.role, roleLabel: acc.roleLabel, name: acc.name, email: acc.email, studentId: acc.studentId, supervisorId: acc.supervisorId };
@@ -352,23 +331,41 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ok: false, error: e instanceof Error ? e.message : "Upload failed." };
         }
       },
-      loadDemoData: () => {
-        if (isLiveBackend) { pushToast("Demo data is only available when no live backend is configured.", "error"); return; }
-        const seeded = seedState();
+      loadDemoData: async () => {
+        if (!isDemoMode) { pushToast("Demo data is only available in explicit demo mode.", "error"); return; }
+        const seed = await import("./seed");
+        const seeded: StoreState = {
+          ...initialState(), demoLoaded: true,
+          cases: [...seed.CASES, ...seed.SECOND_TENANT_CASES],
+          examinerCaseIds: seed.EXAMINER_ASSIGNMENTS.map((a) => a.caseId),
+          basrDecisions: [{
+            id: "basr-dec-001", caseId: "case-06", caseRef: "TT-GU-DEMO-006", meetingRef: seed.BASR_MEETING.meetingRef,
+            decision: "approved_with_conditions", approvalRef: "GU-BASR/DEMO/2026/01",
+            decisionMaker: "Director BASR (demo)", remarks: "Demo decision on fictional case — not a real university approval.", date: "2026-11-19",
+          }],
+          notifications: seed.SEED_NOTIFICATIONS.map((n, i) => ({
+            id: n.id, userId: n.userId, caseId: n.caseId, caseRef: seed.CASES.find((c) => c.id === n.caseId)?.caseRef,
+            eventType: n.eventType, channel: n.channel, title: n.title, body: n.body,
+            status: n.status, read: false, createdAt: `2026-11-${10 + i}T09:00:00`, simulated: false,
+          })),
+          tickets: [{ id: "tkt-001", subject: "Demo: synopsis upload guidance", category: "Documents", status: "open", createdBy: "Sara Demo (fictional)", createdAt: "2026-11-20T10:00:00", messages: [{ by: "Sara Demo (fictional)", text: "Demo ticket: where do I upload my synopsis?", at: "2026-11-20T10:00:00" }] }],
+          audit: [{ id: "aud-seed", at: "2026-11-19T09:00:00", actor: "System (demo seed)", role: "system", action: "seed_loaded", detail: "Demo seed loaded: 15 GU cases, 25 scholars, 8 supervisors, 10 compliance rules." }],
+          basrCounter: 2,
+        };
         setState((s) => pushAudit({ ...seeded, user: s.user },
           "demo_data_loaded", "Demo data loaded by explicit user choice (Load demo data). Fictional data — DEMO, not real records."));
         pushToast("Demo data loaded — 15 fictional GU cases, 25 scholars, 8 supervisors. Clearly labelled DEMO.", "success");
       },
-      logout: () => { try { apiClient.logout(); } catch { /* ignore */ } setState((s) => pushAudit({ ...s, user: null, live: false }, "logout", s.live ? "Live logout (JWT cleared)." : "Demo logout.")); },
-      switchRole: (username) => {
-        if (state.live) { pushToast("Role switching is a demo-only feature. In live mode your role comes from your account.", "error"); return; }
-        const acc = DEMO_ACCOUNTS.find((a) => a.username === username);
+      logout: () => { try { apiClient.logout(); } catch { /* ignore */ } try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } setState(initialState()); },
+      switchRole: (username, accounts) => {
+        if (!isDemoMode) { pushToast("Your role comes from your account.", "error"); return; }
+        const acc = (accounts ?? []).find((a) => a.username === username);
         if (!acc) return;
         const user: SessionUser = { username: acc.username, role: acc.role, roleLabel: acc.roleLabel, name: acc.name, email: acc.email, studentId: acc.studentId, supervisorId: acc.supervisorId };
         setState((s) => pushAudit({ ...s, user }, "role_switch", `Switched demo role to ${acc.roleLabel} (${acc.username}).`));
       },
       switchTenant: (tenantId) => {
-        if (state.live) { pushToast("Tenant switching is a demo-only feature. In live mode your tenant comes from your account.", "error"); return; }
+        if (!isDemoMode) { pushToast("Your university comes from your account.", "error"); return; }
         setState((s) => pushAudit({ ...s, tenantId }, "tenant_switch", `Switched tenant to ${tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}. Visible cases and analytics change with the tenant.`)); },
       resetDemo: () => { try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } setState(initialState()); },
       logAudit: (action, detail, caseRef) => setState((s) => pushAudit(s, action, detail, caseRef)),
@@ -384,7 +381,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const c = state.cases.find((x) => x.id === caseId);
         if (!c) return null;
         const ref = `GU-BASR/DEMO/2026/${String(state.basrCounter).padStart(3, "0")}`;
-        const d: BasrDecision = { id: uid("basr-dec"), caseId, caseRef: c.caseRef, meetingRef: BASR_MEETING.meetingRef, decision, approvalRef: ref, decisionMaker: state.user?.name ?? "BASR Director (demo)", remarks, date: new Date().toISOString().slice(0, 10) };
+        const d: BasrDecision = { id: uid("basr-dec"), caseId, caseRef: c.caseRef, meetingRef: "BASR-DEMO-2026-01", decision, approvalRef: ref, decisionMaker: state.user?.name ?? "BASR Director (demo)", remarks, date: new Date().toISOString().slice(0, 10) };
         pushToast(`BASR decision recorded for ${c.caseRef}: ${decision.replace(/_/g, " ")} (${ref}).`, "success");
         setState((s) => {
           let ns = { ...s, basrDecisions: [d, ...s.basrDecisions], basrCounter: s.basrCounter + 1 };
@@ -556,6 +553,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return built;
   }, [state]);
 
+  apiRef.current = api;
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;
 }
 

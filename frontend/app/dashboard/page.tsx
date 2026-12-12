@@ -2,7 +2,8 @@
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
-import { DEPARTMENTS, SUPERVISORS } from "@/lib/seed";
+import { DEPARTMENTS } from "@/lib/catalog";
+import { isDemoMode } from "@/lib/api-client";
 import { Card, CardHeader, Badge, ProgressBar } from "@/components/ui";
 import { FolderKanban, Clock, CheckCircle2, AlertTriangle, ArrowRight, Landmark, GraduationCap, BookOpen } from "lucide-react";
 
@@ -21,7 +22,7 @@ export default function DashboardPage() {
   const unread = store.notifications.filter((n) => !n.read).length;
   const role = store.user?.role;
   const roleLabel = store.user?.roleLabel ?? "";
-  const tenantName = store.live ? "Ghazi University (live tenant)" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)";
+  const tenantName = store.live ? "Ghazi University" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)";
   const deptActivity = DEPARTMENTS.map((d) => ({ dept: d, n: cases.filter((c) => c.departmentId === d.id).length }))
     .sort((a, b) => b.n - a.n);
 
@@ -42,7 +43,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Demo mode, nothing loaded yet: explicit opt-in, never automatic. */}
-      {!store.live && cases.length === 0 && !store.demoLoaded ? (
+      {isDemoMode && cases.length === 0 && !store.demoLoaded ? (
         <Card className="mb-6 p-6">
           <p className="text-base font-semibold text-navy-900">No data loaded yet</p>
           <p className="mt-1 text-sm text-muted">
@@ -66,7 +67,7 @@ export default function DashboardPage() {
       {(role === "super_admin" || role === "university_admin") ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[...kpis, { icon: GraduationCap, label: store.live ? "Supervisors" : "Supervisors (demo)", value: store.live ? "—" : String(SUPERVISORS.length), sub: store.live ? "Supervisor directory not yet exposed by the API" : "8 fictional supervisors" }].map((m) => (
+            {[...kpis, { icon: GraduationCap, label: "Departments", value: String(DEPARTMENTS.length), sub: "Across 4 faculties" }].map((m) => (
               <Card key={m.label} className="p-5">
                 <m.icon className="h-5 w-5 text-emerald-700" />
                 <p className="tnum mt-3 text-2xl font-bold text-navy-900">{m.value}</p>
@@ -104,7 +105,7 @@ export default function DashboardPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { icon: Landmark, label: "Approval queue", value: String(basrQueue.length), sub: "Cases in BASR stages 8–10", href: "/basr/queue" },
-            { icon: Clock, label: "Decisions on record", value: String(store.basrDecisions.length), sub: "Meeting BASR-DEMO-2026-01", href: "/basr/decisions" },
+            { icon: Clock, label: "Decisions on record", value: String(store.basrDecisions.length), sub: "Recorded BASR decisions", href: "/basr/decisions" },
             { icon: CheckCircle2, label: "Average progress", value: `${avgProgress}%`, sub: "Across visible cases", href: "/reports" },
             { icon: BookOpen, label: "Policy rules", value: String(store.rules.length), sub: "BASR-01..10, GU-BASR/109/26", href: "/policy" },
           ].map((m) => (
@@ -225,7 +226,7 @@ export default function DashboardPage() {
         <div className="mt-6 grid gap-4 lg:grid-cols-3">
           <Card className="p-5">
             <h3 className="font-semibold text-navy-900">BASR queue</h3>
-            <p className="mt-1 text-sm text-muted">{basrQueue.length} case{basrQueue.length === 1 ? "" : "s"} in BASR stages. Meeting BASR-DEMO-2026-01 is on record.</p>
+            <p className="mt-1 text-sm text-muted">{basrQueue.length} case{basrQueue.length === 1 ? "" : "s"} in BASR stages.</p>
             <Link href="/basr/queue" className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline">Open approval queue <ArrowRight className="h-4 w-4" /></Link>
           </Card>
           <Card className="p-5">

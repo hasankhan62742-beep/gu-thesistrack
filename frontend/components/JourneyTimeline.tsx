@@ -5,7 +5,7 @@ import Link from "next/link";
 import { JOURNEY, milestoneStatus, milestoneStages, milestoneOwner, milestoneDeadlineDays, type JourneyStatus } from "@/lib/journey";
 import { Badge } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, FileText, MessageSquare } from "lucide-react";
-import type { ResearchCase } from "@/lib/seed";
+import type { ResearchCase } from "@/lib/catalog";
 import { useStore } from "@/lib/store";
 
 function statusTone(s: JourneyStatus): "green" | "indigo" | "amber" | "red" | "slate" {

@@ -32,9 +32,8 @@ export default function BasrDecisionsPage() {
       <Card className="mt-4 p-5">
         <h2 className="text-[20px] font-semibold text-navy-900">Minutes</h2>
         <p className="mt-1 text-sm text-muted">
-          Meeting BASR-DEMO-2026-01 (19 Nov 2026, held): agenda item 1 — TT-GU-DEMO-006 decided (approved with conditions, ref GU-BASR/DEMO/2026/01);
-          agenda item 2 — TT-GU-DEMO-005 pending. Minutes for future meetings are created when the meeting is held and its decisions are recorded —
-          they are not pre-written.
+          Minutes are created when a meeting is held and its decisions are recorded —
+          they are not pre-written. No meeting minutes exist in the live system yet.
         </p>
       </Card>
     </Shell>

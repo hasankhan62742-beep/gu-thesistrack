@@ -8,10 +8,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore, visibleCases } from "@/lib/store";
-import { DEMO_ACCOUNTS, TENANTS } from "@/lib/seed";
-import { isLiveBackend } from "@/lib/api-client";
-import type { RoleId } from "@/lib/seed";
+import { useStore, visibleCases, type DemoAccount } from "@/lib/store";
+import { isLiveBackend, isDemoMode } from "@/lib/api-client";
+import type { RoleId, Tenant } from "@/lib/catalog";
 import {
   LayoutDashboard, FolderKanban, FileText, Send, TrendingUp, GraduationCap,
   Landmark, BookOpen, UserCheck, Mic, ShieldCheck, Fingerprint, Bell, LifeBuoy,
@@ -22,7 +21,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
-interface NavItem { href: string; label: string; icon: React.ComponentType<{ className?: string }>; roles: RoleId[] | "all"; }
+interface NavItem { href: string; label: string; icon: React.ComponentType<{ className?: string }>; roles: RoleId[] | "all"; demoOnly?: boolean; }
 interface NavGroup { title: string; items: NavItem[]; }
 
 const ALL: RoleId[] = ["super_admin", "university_admin", "basr_director", "oric_admin", "dean", "hod", "coordinator", "supervisor", "co_supervisor", "external_examiner", "student", "coe_staff"];
@@ -87,7 +86,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/tickets", label: "Support Tickets", icon: LifeBuoy, roles: "all" },
       { href: "/audit", label: "Audit Logs", icon: ScrollText, roles: ["super_admin", "university_admin", "basr_director"] },
       { href: "/admin", label: "Admin", icon: Settings, roles: ["super_admin", "university_admin"] },
-      { href: "/qa", label: "QA Checks", icon: FlaskConical, roles: "all" },
+      { href: "/qa", label: "QA Checks", icon: FlaskConical, roles: "all", demoOnly: true },
       { href: "/docs", label: "Docs & Schema", icon: BookMarked, roles: "all" },
     ],
   },
@@ -112,6 +111,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [demoTenants, setDemoTenants] = useState<Tenant[]>([]);
+  useEffect(() => {
+    if (!isDemoMode) return;
+    void import("@/lib/seed").then((m) => { setDemoAccounts(m.DEMO_ACCOUNTS); setDemoTenants(m.TENANTS); });
+  }, []);
   const [searchFocus, setSearchFocus] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const unread = store.notifications.filter((n) => !n.read).length;
@@ -149,7 +154,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-paper px-4">
         <Skeleton className="h-10 w-64" />
         <Skeleton className="h-4 w-48" />
-        <p className="text-sm text-muted">Loading demo session…</p>
+        <p className="text-sm text-muted">Loading your session…</p>
       </div>
     );
   }
@@ -166,9 +171,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </span>
         ) : null}
       </div>
-      <nav className="flex-1 overflow-y-auto px-3 pb-4">
+      <nav className="flex-1 overflow-y-auto overscroll-contain px-3 pb-4 [-webkit-overflow-scrolling:touch]">
         {NAV_GROUPS.map((g) => {
-          const items = role ? g.items.filter((i) => canSee(i, role)) : [];
+          const items = role ? g.items.filter((i) => canSee(i, role) && (!i.demoOnly || isDemoMode)) : [];
           if (items.length === 0) return null;
           return (
             <div key={g.title} className="mb-4">
@@ -220,16 +225,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       ) : null}
 
       <div className={`flex min-h-screen flex-1 flex-col transition-all ${collapsed ? "md:pl-[68px]" : "md:pl-64"}`}>
-        <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+        <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">
           {isLiveBackend ? "Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured."}
         </div>
-        <header className="sticky top-0 z-20 border-b border-line bg-white px-4 py-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <button className="rounded-lg border border-line p-2 text-ink hover:bg-paper md:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu className="h-4 w-4" /></button>
+        <header className="sticky top-0 z-20 border-b border-line bg-white px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-ink hover:bg-paper md:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu className="h-5 w-5" /></button>
             <button className="hidden rounded-lg border border-line p-2 text-ink hover:bg-paper md:block" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
               {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </button>
-            <nav aria-label="Breadcrumb" className="hidden items-center gap-1 text-sm sm:flex">
+            <nav aria-label="Breadcrumb" className="hidden items-center gap-1 text-sm lg:flex">
               {crumbs.map((c, i) => (
                 <span key={c.href} className="flex items-center gap-1">
                   {i > 0 ? <span className="text-muted">/</span> : null}
@@ -238,11 +243,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               ))}
             </nav>
 
-            <div className="relative ml-auto w-full sm:w-64">
+            <div className="relative ml-auto min-w-0 flex-1 sm:max-w-64">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
               <input
                 className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted"
-                placeholder="Search cases, scholars, refs…"
+                placeholder="Search cases…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onFocus={() => setSearchFocus(true)}
@@ -264,20 +269,20 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               ) : null}
             </div>
 
-            <Link href="/notifications" className="relative rounded-lg border border-line p-2 text-ink hover:bg-paper" aria-label={`Notifications, ${unread} unread`}>
+            <Link href="/notifications" className="relative grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-ink hover:bg-paper" aria-label={`Notifications, ${unread} unread`}>
               <Bell className="h-4 w-4" />
               {unread > 0 ? <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-danger text-[10px] font-bold text-white">{unread > 9 ? "9+" : unread}</span> : null}
             </Link>
 
-            {!isLiveBackend ? (
+            {isDemoMode ? (
               <>
                 <select aria-label="Switch tenant" value={store.tenantId} onChange={(e) => store.switchTenant(e.target.value)}
                   className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
-                  {TENANTS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  {demoTenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
-                <select aria-label="Switch demo role" value={store.user.username} onChange={(e) => store.switchRole(e.target.value)}
+                <select aria-label="Switch demo role" value={store.user.username} onChange={(e) => store.switchRole(e.target.value, demoAccounts)}
                   className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs font-medium text-ink">
-                  {DEMO_ACCOUNTS.map((a) => <option key={a.username} value={a.username}>{a.roleLabel} — {a.name}</option>)}
+                  {demoAccounts.map((a) => <option key={a.username} value={a.username}>{a.roleLabel} — {a.name}</option>)}
                 </select>
               </>
             ) : null}
@@ -285,7 +290,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {/* Static on mobile so the dropdown anchors to the full-width
                 sticky header (never off-screen); relative from sm up. */}
             <div className="sm:relative" ref={profileRef}>
-              <button onClick={() => setProfileOpen(!profileOpen)} className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
+              <button onClick={() => setProfileOpen(!profileOpen)} className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 text-[11px] font-bold text-white">{store.user.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>
                 <span className="hidden lg:inline">{store.user.name}</span>
                 <ChevronDown className="h-3.5 w-3.5 text-muted" />
@@ -299,10 +304,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                     {isLiveBackend ? (
                       <p className="mt-1 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">LIVE AUTH — real JWT session</p>
                     ) : (
-                      <p className="mt-1 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A5A1D]">DEMO AUTH — not real authentication</p>
+                      <p className="mt-1 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#A34E08]">DEMO AUTH — not real authentication</p>
                     )}
                   </div>
-                  {!isLiveBackend ? (
+                  {isDemoMode ? (
                     <button onClick={() => { setProfileOpen(false); if (confirm("Clear all demo data? This empties the workspace — you can load demo data again afterwards.")) store.resetDemo(); }}
                       className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
                       <RotateCcw className="h-4 w-4" /> Reset demo data
@@ -324,12 +329,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               ) : null}
             </div>
 
-            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${isLiveBackend ? "bg-emerald-100 text-emerald-800" : "bg-gold/15 text-[#7A5A1D]"}`}>
-              {isLiveBackend ? "Live backend connected" : "Demo mode — local data"}
+            <span className={`hidden shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-block ${isLiveBackend ? "bg-emerald-100 text-emerald-800" : "bg-gold/15 text-[#A34E08]"}`}>
+              {isLiveBackend ? "Live" : "Demo mode"}
             </span>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+        <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6">{children}</main>
         <footer className="border-t border-line bg-white px-4 py-3 text-center text-xs text-muted">
           GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Signed in as {store.user.name} ({store.user.roleLabel}) · Pilot build — live database.
         </footer>

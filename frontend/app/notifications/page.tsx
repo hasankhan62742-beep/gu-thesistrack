@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
 import { Bell, Mail, MessageCircle, AlertTriangle } from "lucide-react";
@@ -30,7 +31,7 @@ export default function NotificationsPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">Notifications</h1>
-          <p className="mt-1 text-sm text-muted">{unread} unread · In-app notifications are real in this demo; WhatsApp / Email sends are simulated only and labelled DEMO — NOT SENT.</p>
+          <p className="mt-1 text-sm text-muted">{unread} unread · In-app notifications from the live system. WhatsApp is not configured yet; email is used for account verification.</p>
         </div>
         <Btn variant="secondary" onClick={() => store.markAllNotificationsRead()}>Mark all as read</Btn>
       </div>
@@ -40,7 +41,7 @@ export default function NotificationsPage() {
           <Card>
             <CardHeader title="Notification center" sub={`${list.length} notification(s)`}
               action={<select className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                <option value="all">All</option><option value="unread">Unread</option><option value="in_app">In-app</option><option value="whatsapp">WhatsApp (simulated)</option><option value="email">Email (simulated)</option>
+                <option value="all">All</option><option value="unread">Unread</option><option value="in_app">In-app</option><option value="whatsapp">WhatsApp</option><option value="email">Email</option>
               </select>} />
             <ul className="divide-y divide-slate-100 px-5">
               {list.map((n) => (
@@ -60,6 +61,7 @@ export default function NotificationsPage() {
         </div>
 
         <div className="space-y-4">
+          {!isLiveBackend ? (
           <Card>
             <CardHeader title="Simulate a send" sub="Demo simulation only — nothing is delivered" />
             <form onSubmit={simulate} className="space-y-3 px-5 py-4">
@@ -72,11 +74,12 @@ export default function NotificationsPage() {
               </Field>
               <Field label="Title"><input className={inputCls} value={simTitle} onChange={(e) => setSimTitle(e.target.value)} placeholder="Notification title" /></Field>
               <Field label="Body"><textarea className={inputCls} rows={3} value={simBody} onChange={(e) => setSimBody(e.target.value)} placeholder="Notification body" /></Field>
-              {simulateMsg ? <p className="rounded-lg bg-[#FBF5E8] px-3 py-2 text-sm text-[#7A5A1D]">{simulateMsg}</p> : null}
+              {simulateMsg ? <p className="rounded-lg bg-[#FDF1E4] px-3 py-2 text-sm text-[#A34E08]">{simulateMsg}</p> : null}
               <Btn type="submit">{simChannel === "whatsapp" ? <MessageCircle className="h-4 w-4" /> : simChannel === "email" ? <Mail className="h-4 w-4" /> : <Bell className="h-4 w-4" />} Simulate send</Btn>
-              <p className="flex items-start gap-1.5 text-xs text-muted"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A8842A]" /> Every simulated send is labelled DEMO — NOT SENT. WhatsApp and Email are not configured in this build.</p>
+              <p className="flex items-start gap-1.5 text-xs text-muted"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B95A0E]" /> Every simulated send is labelled DEMO — NOT SENT. WhatsApp and Email are not configured in this build.</p>
             </form>
           </Card>
+          ) : null}
 
           <Card>
             <CardHeader title="Escalation rules" sub="Configurable thresholds (days)" />
@@ -86,7 +89,7 @@ export default function NotificationsPage() {
                   <input className={inputCls} type="number" min={1} value={store.escalation[k]} onChange={(e) => store.updateEscalation({ [k]: Math.max(1, Number(e.target.value)) })} />
                 </Field>
               ))}
-              <p className="text-xs text-muted">When a stage exceeds its SLA, the case is flagged in the BASR queue and a notification is recorded (in-app only in demo).</p>
+              <p className="text-xs text-muted">When a stage exceeds its SLA, the case is flagged in the BASR queue and an in-app notification is recorded.</p>
             </div>
           </Card>
         </div>

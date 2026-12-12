@@ -3,9 +3,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { useStore } from "@/lib/store";
-import { DEMO_ACCOUNTS } from "@/lib/seed";
-import { isLiveBackend, api as apiClient } from "@/lib/api-client";
+import { useStore, type DemoAccount } from "@/lib/store";
+import { isLiveBackend, isDemoMode, api as apiClient } from "@/lib/api-client";
 import { Card, Btn, Field, inputCls } from "@/components/ui";
 import { LogIn, ShieldAlert, Eye, EyeOff, Loader2 } from "lucide-react";
 
@@ -28,6 +27,11 @@ export default function LoginPage() {
   // Self-signup account whose email is not verified yet (403 from login).
   const [emailNotVerified, setEmailNotVerified] = useState(false);
   const [verifiedNotice, setVerifiedNotice] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  useEffect(() => {
+    if (!isDemoMode) return;
+    void import("@/lib/seed").then((m) => setDemoAccounts(m.DEMO_ACCOUNTS));
+  }, []);
 
   useEffect(() => {
     // Arriving from /register after a successful verification.
@@ -68,7 +72,7 @@ export default function LoginPage() {
     if (!password) { setError("Enter the demo password (demo123)."); return; }
     setLoading(true);
     setTimeout(() => {
-      const r = store.login(username, password);
+      const r = store.login(username, password, demoAccounts);
       setLoading(false);
       if (r.ok) router.push("/dashboard");
       else setError(r.error ?? "Login failed.");
@@ -105,14 +109,14 @@ export default function LoginPage() {
     router.push(`/register?email=${encodeURIComponent(username.trim().toLowerCase())}&step=verify`);
   };
 
-  const roles = DEMO_ACCOUNTS.filter((a) => !a.username.startsWith("stu") && !a.username.startsWith("sup"));
-  const students = DEMO_ACCOUNTS.filter((a) => a.username.startsWith("stu"));
-  const supervisors = DEMO_ACCOUNTS.filter((a) => a.username.startsWith("sup"));
+  const roles = demoAccounts.filter((a) => !a.username.startsWith("stu") && !a.username.startsWith("sup"));
+  const students = demoAccounts.filter((a) => a.username.startsWith("stu"));
+  const supervisors = demoAccounts.filter((a) => a.username.startsWith("sup"));
 
   return (
     <div className="flex min-h-screen flex-col bg-navy-900">
-      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
-        {isLiveBackend ? "Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University."}
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">
+        {isDemoMode ? "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University." : "Prototype — Proposed for Ghazi University."}
       </div>
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-6 px-4 py-10">
         <div className="flex flex-col items-center text-center">
@@ -123,8 +127,8 @@ export default function LoginPage() {
         </div>
 
         <Card className="w-full max-w-md p-6">
-          {isLiveBackend ? null : (
-            <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#E3C98F] bg-[#FBF5E8] px-3 py-2.5 text-sm text-[#7A5A1D]">
+          {!isDemoMode ? null : (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#F3C48F] bg-[#FDF1E4] px-3 py-2.5 text-sm text-[#A34E08]">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span><strong>DEMO AUTH — not real authentication.</strong> Pick any demo account below; the password for every demo account is <code className="font-mono font-bold">demo123</code>.</span>
             </div>
@@ -149,12 +153,12 @@ export default function LoginPage() {
             </form>
             ) : (
             <form onSubmit={submit} className="space-y-4">
-              <Field label={isLiveBackend ? "Email" : "Demo account (username)"}>
-                <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={isLiveBackend ? "you@gudgk.edu.pk" : "e.g. basr, stu1, sup1"} autoComplete="username" disabled={loading} />
+              <Field label={isDemoMode ? "Demo account (username)" : "Email"}>
+                <input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={isDemoMode ? "e.g. basr, stu1, sup1" : "you@gudgk.edu.pk"} autoComplete="username" disabled={loading} />
               </Field>
               <Field label="Password">
                 <div className="relative">
-                  <input className={`${inputCls} pr-11`} type={showPw ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isLiveBackend ? "Your account password" : "demo123"} autoComplete="current-password" disabled={loading} />
+                  <input className={`${inputCls} pr-11`} type={showPw ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isDemoMode ? "demo123" : "Your account password"} autoComplete="current-password" disabled={loading} />
                   <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink" aria-label={showPw ? "Hide password" : "Show password"}>
                     {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -169,7 +173,7 @@ export default function LoginPage() {
               ) : null}
               <Btn type="submit" className="w-full justify-center" disabled={loading}>
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-                {loading ? "Signing in…" : isLiveBackend ? "Sign in" : "Sign in (demo)"}
+                {loading ? "Signing in…" : isDemoMode ? "Sign in (demo)" : "Sign in"}
               </Btn>
               <p className="text-center text-sm">
                 <button type="button" onClick={() => setForgot(true)} className="font-medium text-emerald-700 hover:underline">Forgot password?</button>
@@ -187,7 +191,7 @@ export default function LoginPage() {
               <Field label="Email">
                 <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" />
               </Field>
-              {forgotMsg ? <p role="alert" className="rounded-lg bg-[#FBF5E8] px-3 py-2 text-sm text-[#7A5A1D]">{forgotMsg}</p> : null}
+              {forgotMsg ? <p role="alert" className="rounded-lg bg-[#FDF1E4] px-3 py-2 text-sm text-[#A34E08]">{forgotMsg}</p> : null}
               <Btn type="submit" className="w-full justify-center">{isLiveBackend ? "Request reset" : "Request reset (demo)"}</Btn>
               <p className="text-center text-sm"><button type="button" onClick={() => { setForgot(false); setForgotMsg(""); }} className="font-medium text-emerald-700 hover:underline">Back to sign in</button></p>
             </form>
@@ -197,7 +201,7 @@ export default function LoginPage() {
           </p>
         </Card>
 
-        {!isLiveBackend ? (
+        {isDemoMode ? (
           <div className="w-full max-w-5xl space-y-4">
           <div>
             <p className="mb-2 text-sm font-semibold text-white">12 demo roles — tap to fill the username</p>

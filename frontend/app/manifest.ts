@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Prototype — Proposed for Ghazi University. Postgraduate thesis lifecycle and governance.",
     start_url: "/",
     display: "standalone",
-    background_color: "#0B1929",
-    theme_color: "#10243A",
+    background_color: "#0F1E3A",
+    theme_color: "#192F59",
     icons: [
       {
         src: "/gu-logo.png",

@@ -5,7 +5,7 @@ import Shell from "@/components/Shell";
 import JourneyTimeline from "@/components/JourneyTimeline";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
 import { api as apiClient, isLiveBackend, type CaseCapabilities } from "@/lib/api-client";
-import { DEPARTMENTS, PROGRAMS, STUDENTS } from "@/lib/seed";
+import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
 
@@ -62,7 +62,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   const decisions = store.basrDecisions.filter((d) => d.caseId === c.id);
   const progress = store.progressReports.filter((r) => r.caseId === c.id);
   const meetings = store.meetings.filter((m) => m.caseId === c.id);
-  const student = STUDENTS.find((s) => s.id === c.studentId);
+  const student = undefined as { email?: string; status?: string } | undefined; // scholar profile fields come from the API profile, not seed data
 
   const advance = () => {
     setMoveError(""); setMoveMsg("");
@@ -106,7 +106,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               <p className="text-sm text-muted">Progress</p>
               <p className="tnum text-2xl font-bold text-navy-900">{c.progressPercent}%</p>
               <ProgressBar value={c.progressPercent} />
-              <p className="mt-2 text-xs text-muted">Status: {c.status.replace("_", " ")} · Fictional demo case</p>
+              <p className="mt-2 text-xs text-muted">Status: {c.status.replace(/_/g, " ")}</p>
             </Card>
             <Card className="p-5">
               <p className="text-sm text-muted">Current stage deadline</p>
@@ -190,11 +190,11 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               <div><dt className="text-muted">Registration no</dt><dd className="tnum font-medium text-navy-900">{c.registrationNo}</dd></div>
               <div><dt className="text-muted">Program</dt><dd className="font-medium text-navy-900">{PROGRAMS.find((p) => p.id === c.programId)?.name}</dd></div>
               <div><dt className="text-muted">Department</dt><dd className="font-medium text-navy-900">{DEPARTMENTS.find((d) => d.id === c.departmentId)?.name}</dd></div>
-              <div><dt className="text-muted">Email (demo)</dt><dd className="font-medium text-navy-900">{student?.email ?? "—"}</dd></div>
+              <div><dt className="text-muted">Email</dt><dd className="font-medium text-navy-900">{student?.email ?? "—"}</dd></div>
               <div><dt className="text-muted">Status</dt><dd><Badge tone="green">{student?.status ?? c.status}</Badge></dd></div>
               <div><dt className="text-muted">Research area</dt><dd className="font-medium text-navy-900">{c.researchArea}</dd></div>
             </dl>
-            <p className="mt-4 text-sm text-muted">All scholar details are fictional demo data.</p>
+            <p className="mt-4 text-sm text-muted">Scholar details are shown from the live record where available.</p>
           </Card>
         ) : null}
 
@@ -276,7 +276,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
                   <span className="block text-xs text-muted">v{d.version} · {d.category} · {d.fileType} · {d.sizeKb} KB · {d.uploadedBy} · {d.uploadedAt.slice(0, 10)}</span>
                 </li>
               ))}
-              {docs.length === 0 ? <li className="py-3 text-sm text-muted">No documents uploaded yet (metadata only in demo).</li> : null}
+              {docs.length === 0 ? <li className="py-3 text-sm text-muted">No documents uploaded yet.</li> : null}
             </ul>
             <Link href="/documents" className="mt-4 inline-block rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Open Document Center</Link>
           </Card>

@@ -3,7 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, can, stageOf } from "@/lib/store";
-import { BASR_MEETING } from "@/lib/seed";
+import { isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied } from "@/components/ui";
 import { Landmark } from "lucide-react";
 
@@ -46,12 +46,12 @@ export default function BasrPage() {
       {msg ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}</p> : null}
       {!isBasr ? <div className="mt-4"><Denied action="Record a BASR decision (BASR Director only)" /></div> : null}
 
+      {!isLiveBackend ? (
       <Card className="mt-5">
-        <CardHeader title={`Meeting ${BASR_MEETING.meetingRef}`} sub={`${BASR_MEETING.meetingDate} · ${BASR_MEETING.venue} · Chair: ${BASR_MEETING.chairperson} · Status: ${BASR_MEETING.status}`} />
-        <div className="px-5 py-4 text-sm text-slate-600">
-          Agenda (demo): TT-GU-DEMO-006 — decided (approved with conditions, ref GU-BASR/DEMO/2026/01); TT-GU-DEMO-005 — pending.
-        </div>
+        <CardHeader title="Demo meeting" sub="Local demo mode only" />
+        <div className="px-5 py-4 text-sm text-slate-600">Demo agenda records are shown only in explicit demo mode.</div>
       </Card>
+      ) : null}
 
       <Card className="mt-4">
         <CardHeader title="Decision queue" sub={`${queue.length} case(s) in BASR stages (8–10), with days-pending computed from the stage SLA`} />
@@ -66,7 +66,7 @@ export default function BasrPage() {
                     <Link href={`/cases/${c.id}`} className="text-sm font-medium text-navy-900 hover:text-emerald-700">{c.title}</Link>
                     <p className="text-xs text-muted">{c.caseRef} · {c.studentName} · Supervisor: {c.supervisorName} · Stage {st?.order}: {st?.name}</p>
                   </div>
-                  <Badge tone={daysPending > 14 ? "red" : "amber"}>{daysPending} days pending (demo)</Badge>
+                  <Badge tone={daysPending > 14 ? "red" : "amber"}>{daysPending} days pending</Badge>
                 </div>
                 <div className="mt-3 grid gap-2 md:grid-cols-[220px_1fr_auto]">
                   <select className={inputCls} value={decision[c.id] ?? ""} onChange={(e) => setDecision({ ...decision, [c.id]: e.target.value })}>

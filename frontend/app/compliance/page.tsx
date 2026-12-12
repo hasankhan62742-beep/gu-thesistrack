@@ -3,7 +3,7 @@ import { useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore } from "@/lib/store";
 import { runComplianceCheck, FLAWED_SAMPLE, CORRECTED_SAMPLE, type ComplianceReport } from "@/lib/compliance";
-import { POLICY_DOC } from "@/lib/seed";
+import { POLICY_DOC } from "@/lib/catalog";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
 import { ShieldCheck, Upload, CheckCircle2, AlertTriangle, XCircle, MinusCircle, Info, Eye } from "lucide-react";
 
@@ -19,7 +19,7 @@ function findingLabel(r: string): { label: string; tone: "green" | "amber" | "re
 function ResultIcon({ r }: { r: string }) {
   if (r === "pass") return <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />;
   if (r === "fail") return <XCircle className="h-5 w-5 shrink-0 text-danger" />;
-  if (r === "warning") return <AlertTriangle className="h-5 w-5 shrink-0 text-[#A8842A]" />;
+  if (r === "warning") return <AlertTriangle className="h-5 w-5 shrink-0 text-[#B95A0E]" />;
   if (r === "not_applicable") return <MinusCircle className="h-5 w-5 shrink-0 text-muted" />;
   return <Info className="h-5 w-5 shrink-0 text-muted" />;
 }
@@ -57,7 +57,7 @@ export default function CompliancePage() {
         Checks a synopsis / thesis draft against the 10 configurable BASR rules from {POLICY_DOC.title} ({POLICY_DOC.refNo}, {POLICY_DOC.issuedDate}).
         The score is informational only — never an official approval, never an auto-approve or auto-reject. A human must verify.
       </p>
-      <p className="mt-2 rounded-lg border border-[#E3C98F] bg-[#FBF5E8] px-4 py-2.5 text-sm text-[#7A5A1D]">
+      <p className="mt-2 rounded-lg border border-[#F3C48F] bg-[#FDF1E4] px-4 py-2.5 text-sm text-[#A34E08]">
         AI disclaimer: this checker applies the published BASR rules to the text you supply. It does not use Turnitin, does not verify DOIs,
         and its findings are assistance for a human reviewer — not a decision.
       </p>
@@ -138,7 +138,7 @@ export default function CompliancePage() {
                 <div className="mb-4 flex flex-wrap gap-4 text-sm">
                   <span><strong className="text-success">{report.passed}</strong> verified</span>
                   <span><strong className="text-danger">{report.failed}</strong> not verified</span>
-                  <span><strong className="text-[#A8842A]">{report.warnings}</strong> need attention</span>
+                  <span><strong className="text-[#B95A0E]">{report.warnings}</strong> need attention</span>
                   <span><strong className="text-muted">{report.notConfigured}</strong> missing information</span>
                 </div>
                 <ProgressBar value={report.scorePercent} />

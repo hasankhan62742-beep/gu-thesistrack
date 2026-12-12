@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, stageOf, downloadCsv } from "@/lib/store";
-import { DEPARTMENTS, PROGRAMS } from "@/lib/seed";
+import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
 import { Card, Btn, Badge, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
 import { Download, Search } from "lucide-react";
 

@@ -1,7 +1,7 @@
 // Compliance engine — TypeScript mirror of backend/app/services/compliance.py
 // Rules BASR-01..10 encode BASR General Instructions GU-BASR/109/26 (19 Nov 2026).
 // Score is INFORMATIONAL only — never an official approval. Human verification required.
-import { COMPLIANCE_RULES } from "./seed";
+import { COMPLIANCE_RULES } from "./catalog";
 
 export type ComplianceResultValue = "pass" | "warning" | "fail" | "not_applicable" | "not_configured";
 export interface RuleResult {

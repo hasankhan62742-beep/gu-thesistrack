@@ -3,7 +3,7 @@ import Link from "next/link";
 function PublicPage({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-paper">
-      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">
         Prototype — Proposed for Ghazi University.
       </div>
       <header className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">

@@ -2,9 +2,10 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore } from "@/lib/store";
 import { STUDENTS, DEPARTMENTS, PROGRAMS, CASES } from "@/lib/seed";
-import { Card, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
+import { Card, Btn, Badge, Field, inputCls, Empty, LiveEmpty } from "@/components/ui";
 import { downloadCsv } from "@/lib/store";
 import { Download, Search } from "lucide-react";
 
@@ -25,6 +26,14 @@ export default function StudentsPage() {
   const shown = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const caseOf = (studentId: string) => CASES.find((c) => c.studentId === studentId);
 
+  if (isLiveBackend) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Students</h1>
+        <div className="mt-5"><LiveEmpty title="No records yet" sub="Student records will appear here once research cases are created in the live system. Accounts and roles are managed in Admin → Users & Roles." /></div>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <div className="flex flex-wrap items-start justify-between gap-3">

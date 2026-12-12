@@ -132,15 +132,15 @@ export default function DocsPage() {
               { item: "Role + tenant scoping enforced in the store", done: true, note: "Students see only their own cases; examiners only assigned cases; tenants are isolated. Denied actions are audit-logged." },
               { item: "No secrets in frontend code", done: true, note: "No API keys, tokens or credentials are hard-coded. The only env var is NEXT_PUBLIC_API_URL." },
               { item: "No real student records", done: true, note: "Pilot database starts empty — faculties and departments only." },
-              { item: "Server-side authorization (FastAPI)", done: false, note: "STUBBED in this frontend: frontend checks are cosmetic. The backend must re-check every role/tenant on each request." },
-              { item: "Rate limiting", done: false, note: "Not implemented in the backend yet (known gap from the backend build)." },
-              { item: "Postgres row-level security (RLS)", done: false, note: "Not implemented yet; app-level isolation is tested in the backend." },
-              { item: "MFA", done: false, note: "Not implemented." },
+              { item: "Server-side authorization (FastAPI)", done: true, note: "Every API request re-checks role and tenant on the server; frontend checks are only for display." },
+              { item: "Rate limiting + login lockout", done: true, note: "Auth endpoints are rate-limited; 5 failed logins lock the account for 15 minutes." },
+              { item: "Postgres row-level security (RLS)", done: true, note: "RLS is forced on tenant tables in the live database, on top of app-level checks." },
+              { item: "MFA (TOTP)", done: true, note: "Available for admin / BASR / ORIC accounts; enrolment UI is a follow-up." },
               { item: "Private object storage for documents", done: false, note: "Uploads are built; a private storage bucket is not configured yet in this pilot." },
-              { item: "WhatsApp / Email / Turnitin credentials", done: false, note: "NOT CONFIGURED. Configure via the admin Integrations tab in a production deployment only." },
+              { item: "WhatsApp / Turnitin", done: false, note: "NOT CONFIGURED — WhatsApp needs Meta business verification; Turnitin needs a university licence. Email (Resend) is configured for verification codes." },
             ].map((s) => (
               <li key={s.item} className="flex items-start gap-3 py-3">
-                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${s.done ? "bg-emerald-600" : "bg-[#FBF5E8]0"}`}>{s.done ? "✓" : "!"}</span>
+                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${s.done ? "bg-emerald-600" : "bg-gold-dark"}`}>{s.done ? "✓" : "!"}</span>
                 <div>
                   <p className="text-sm font-medium text-navy-900">{s.item} <Badge tone={s.done ? "green" : "amber"}>{s.done ? "Done (pilot)" : "Required for production"}</Badge></p>
                   <p className="text-sm text-slate-600">{s.note}</p>
@@ -158,39 +158,37 @@ export default function DocsPage() {
             <div>
               <h3 className="font-semibold text-emerald-700">Completed</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                <li>Next.js 15 + TypeScript + Tailwind frontend, 25 pages, app shell with role + tenant switchers.</li>
-                <li>Seed data derived exactly from 0002_seed_demo.sql: 4 faculties, 27 departments (the real GU structure), 6 programs, 25 scholars, 8 supervisors, 15 cases, 28 stages, 10 compliance rules, 1 BASR meeting, 3 notifications.</li>
+                <li>Next.js 15 + TypeScript + Tailwind frontend with role-aware app shell, live on Vercel with the FastAPI backend on Render and Postgres on Supabase.</li>
+                <li>Real Ghazi University structure: 4 faculties, 27 departments, 28-stage workflow, 10 BASR compliance rules (GU-BASR/109/26). The live database starts empty — no fictional records.</li>
                 <li>Client-side compliance engine mirroring backend compliance.py (BASR-01..10) and integrity engine mirroring integrity.py, running on real text.</li>
-                <li>Role-scoped cases, tenant isolation (second fictional tenant), BASR decisions with generated refs, supervisor reviews, viva scheduling/outcomes, document metadata + versioning, submissions that move case stages, progress reports, tickets, notifications with DEMO—NOT SENT simulation, analytics computed from live state, CSV exports, audit log.</li>
-                <li>In-browser QA page (/qa) running real checks.</li>
+                <li>Self-signup with email verification code, admin-granted roles, role-scoped live cases, BASR approval queue, document upload, progress reports, supervision meetings, support tickets, in-app notifications, analytics from live records, CSV exports, append-only audit log.</li>
+                <li>Backend test suite (152 tests) covering auth, RBAC, tenant isolation, signup verification and admin roles.</li>
               </ul>
             </div>
             <div>
               <h3 className="font-semibold text-[#8A6D1B]">Partial</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                <li>API client (lib/api-client.ts) is a typed contract; it calls the FastAPI backend only when NEXT_PUBLIC_API_URL is set — otherwise demo mode.</li>
-                <li>Document uploads store metadata only; no file storage, no signed URLs, no private bucket.</li>
-                <li>Monthly trend chart is derived from the current filtered total (demo approximation, labelled as such).</li>
-                <li>Second-tenant cases are fictional additions (3 cases) created only to prove isolation — they are not in the SQL seed.</li>
+                <li>Some sections (BASR decision recording, viva scheduling, examiner evaluation, submissions) are not yet wired to the API and show honest empty states in the pilot.</li>
+                <li>Document upload endpoint is built with server-side verification; private storage bucket configuration is pending.</li>
+                <li>Monthly trend analytics wait for real case history — never estimated.</li>
+                <li>Supervisor/scholar directories are not yet exposed by the API; those sections show honest empty states.</li>
               </ul>
             </div>
             <div>
               <h3 className="font-semibold text-red-700">Stubbed / not built</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                <li>Live backend connection (no backend URL is set in this build).</li>
-                <li>WhatsApp, Email, Turnitin and DOI/Crossref integrations — NOT CONFIGURED, adapter descriptions only.</li>
-                <li>Real authentication (JWT), server-side authorization, rate limiting, Postgres RLS, MFA.</li>
-                <li>Real file storage for documents.</li>
+                <li>WhatsApp notifications and Turnitin similarity — not configured (see Integrations).</li>
+                <li>DOI/Crossref verification — not connected; DOIs are reported unverified.</li>
+                <li>Formal Ghazi University approval and adoption — this is a prototype proposed for the university.</li>
+                <li>Password-reset email flow (admin resets passwords for now).</li>
               </ul>
             </div>
             <div>
-              <h3 className="font-semibold text-navy-900">Exact next deployment actions</h3>
+              <h3 className="font-semibold text-navy-900">Exact next actions</h3>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-700">
-                <li>Deploy the FastAPI backend (backend/) to a host and note its public URL.</li>
-                <li>Set <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_API_URL=&lt;backend-url&gt;/api/v1</code> in the Vercel project environment variables.</li>
-                <li>Push this frontend to GitHub and deploy to Vercel (handled by the deployment agent).</li>
-                <li>Verify the Vercel app shows “Live backend connected” and that login goes through the backend JWT flow.</li>
-                <li>Replace demo auth with real accounts before any real user access; configure integrations only with real credentials.</li>
+                <li>Present the pilot to BASR / ORIC and agree the pilot department.</li>
+                <li>Wire BASR decision recording, viva scheduling and submissions to the API.</li>
+                <li>Configure private document storage; then Meta WhatsApp verification if the university adopts the system.</li>
               </ol>
             </div>
           </div>

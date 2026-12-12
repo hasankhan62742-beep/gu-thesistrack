@@ -1,11 +1,12 @@
 "use client";
 import { useState } from "react";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore, visibleCases, can } from "@/lib/store";
 import { runComplianceCheck, CORRECTED_SAMPLE, FLAWED_SAMPLE } from "@/lib/compliance";
 import { analyzeIntegrity, INTEGRITY_BODY_SAMPLE, INTEGRITY_REFS_SAMPLE } from "@/lib/integrity";
 import { DEMO_ACCOUNTS, CASES } from "@/lib/seed";
-import { Card, CardHeader, Btn, Badge } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, LiveEmpty } from "@/components/ui";
 import { FlaskConical, CheckCircle2, XCircle } from "lucide-react";
 
 interface CheckResult { name: string; pass: boolean; detail: string; }
@@ -110,6 +111,14 @@ export default function QaPage() {
 
   const passed = results?.filter((r) => r.pass).length ?? 0;
 
+  if (isLiveBackend) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">QA Checks</h1>
+        <div className="mt-5"><LiveEmpty title="No records yet" sub="In-browser QA checks run against the local demo dataset and are not part of the live pilot. Live verification is done against the real API." /></div>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">QA Checks</h1>

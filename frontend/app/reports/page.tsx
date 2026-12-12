@@ -2,7 +2,8 @@
 import { useMemo, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, stageOf, downloadCsv } from "@/lib/store";
-import { DEPARTMENTS, PROGRAMS, SUPERVISORS } from "@/lib/seed";
+import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
+import { isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
 import { Download } from "lucide-react";
 
@@ -27,8 +28,7 @@ export default function ReportsPage() {
     return { label: `Stages ${lo}–${hi}`, n: filtered.filter((c) => { const o = stageOf(store, c.currentStageId)?.order ?? 0; return o >= lo && o <= hi; }).length };
   });
   const deptRows = DEPARTMENTS.map((d) => ({ name: d.name, n: filtered.filter((c) => c.departmentId === d.id).length, avg: (() => { const xs = filtered.filter((c) => c.departmentId === d.id); return xs.length ? Math.round(xs.reduce((a, c) => a + c.progressPercent, 0) / xs.length) : 0; })() }));
-  const workload = SUPERVISORS.map((s) => ({ name: s.name, n: filtered.filter((c) => c.supervisorId === s.id).length }));
-  const monthly = ["2026-09", "2026-10", "2026-11", "2026-12"].map((m, i) => ({ month: m, n: Math.min(total, Math.max(0, total - (3 - i) * 2)) }));
+  const workload: { name: string; n: number }[] = [];
 
   const exportCsv = () => {
     downloadCsv("gu-thesistrack-report.csv",
@@ -44,13 +44,13 @@ export default function ReportsPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-navy-900">Analytics &amp; Reports</h1>
-          <p className="mt-1 text-sm text-slate-500">Every figure is computed live from the demo seed and your local actions — nothing is fabricated. Empty states are shown honestly.</p>
+          <p className="mt-1 text-sm text-slate-500">Every figure is computed from live records — nothing is fabricated. Empty states are shown honestly.</p>
         </div>
         <Btn variant="secondary" onClick={exportCsv}><Download className="h-4 w-4" /> Export CSV</Btn>
       </div>
 
       <Card className="mt-5 p-4">
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-3">
           <Field label="Department">
             <select className={inputCls} value={dept} onChange={(e) => setDept(e.target.value)}>
               <option value="all">All departments</option>
@@ -61,12 +61,6 @@ export default function ReportsPage() {
             <select className={inputCls} value={prog} onChange={(e) => setProg(e.target.value)}>
               <option value="all">All programs</option>
               {PROGRAMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Supervisor">
-            <select className={inputCls} value={sup} onChange={(e) => setSup(e.target.value)}>
-              <option value="all">All supervisors</option>
-              {SUPERVISORS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
           <Field label="Stage">
@@ -111,16 +105,13 @@ export default function ReportsPage() {
             </ul>
           </Card>
           <Card>
-            <CardHeader title="Monthly trend (demo)" sub="Cases visible over the last 4 months, derived from the current filtered total" />
-            <ul className="divide-y divide-slate-100 px-5">
-              {monthly.map((m) => (
-                <li key={m.month} className="flex justify-between py-3 text-sm"><span className="text-navy-900">{m.month}</span><span className="font-semibold text-navy-900">{m.n} cases</span></li>
-              ))}
-            </ul>
+            <CardHeader title="Monthly trend" sub="Available once case history accumulates in the live system" />
+            <p className="px-5 py-4 text-sm text-muted">No trend data yet — monthly figures will be computed from real case history, never estimated.</p>
           </Card>
           <Card>
             <CardHeader title="Supervisor workload" sub="Cases per supervisor in the current filter" />
             <ul className="divide-y divide-slate-100 px-5">
+              {workload.length === 0 ? <li className="py-3 text-sm text-muted">Supervisor assignments will appear here once cases are assigned.</li> : null}
               {workload.map((w) => (
                 <li key={w.name} className="flex justify-between py-3 text-sm"><span className="text-navy-900">{w.name}</span><span className="font-semibold text-navy-900">{w.n}</span></li>
               ))}

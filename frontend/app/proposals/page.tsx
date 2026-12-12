@@ -2,8 +2,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore, visibleCases } from "@/lib/store";
-import { Card, CardHeader, Badge, Field, inputCls, Empty } from "@/components/ui";
+import { Card, CardHeader, Badge, Field, inputCls, Empty , LiveEmpty } from "@/components/ui";
 
 export default function ProposalsPage() {
   const store = useStore();
@@ -12,6 +13,14 @@ export default function ProposalsPage() {
   const synopses = store.submissions.filter((s) => s.kind === "synopsis" && cases.some((c) => c.id === s.caseId));
   const list = synopses.filter((s) => filter === "all" || s.status === filter);
 
+  if (isLiveBackend) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Proposals</h1>
+        <div className="mt-5"><LiveEmpty title="No submissions yet" sub="Synopsis and thesis submissions will appear here once they are created in the live system. Document upload is available in the Document Center." /></div>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Proposals</h1>

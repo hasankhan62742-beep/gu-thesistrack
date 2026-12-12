@@ -1,7 +1,7 @@
 // Research Journey — the signature 18-stage milestone presentation of the
 // same 28-stage workflow engine. The 28 stages in lib/seed.ts are intact;
 // each milestone maps onto one or more of them. Nothing is deleted.
-import { STAGES, type WorkflowStage } from "./seed";
+import { STAGES, type WorkflowStage } from "./catalog";
 
 export interface JourneyMilestone {
   id: string;

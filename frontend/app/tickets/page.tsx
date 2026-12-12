@@ -3,6 +3,7 @@ import { useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
+import { isLiveBackend } from "@/lib/api-client";
 import { LifeBuoy, MessageSquare } from "lucide-react";
 
 export default function TicketsPage() {
@@ -36,7 +37,7 @@ export default function TicketsPage() {
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="New ticket" sub="A support team member (demo) can reply below" />
+          <CardHeader title="New ticket" sub="Describe the issue — it is stored on the live API" />
           <form onSubmit={create} className="space-y-4 px-5 py-4">
             <Field label="Subject"><input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. I cannot upload my synopsis" /></Field>
             <Field label="Category">
@@ -70,6 +71,7 @@ export default function TicketsPage() {
                     </li>
                   ))}
                 </ul>
+                {!isLiveBackend ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <input className={`${inputCls} max-w-xs`} placeholder="Reply…" value={reply[t.id] ?? ""} onChange={(e) => setReply({ ...reply, [t.id]: e.target.value })} />
                   <Btn variant="secondary" onClick={() => { if (reply[t.id]?.trim()) { store.respondTicket(t.id, reply[t.id].trim()); setReply({ ...reply, [t.id]: "" }); } }}>Reply</Btn>
@@ -77,6 +79,7 @@ export default function TicketsPage() {
                     <option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option>
                   </select>
                 </div>
+                ) : <p className="mt-3 text-xs text-muted">Replies and status changes are being connected in the pilot.</p>}
               </li>
             ))}
             {list.length === 0 ? <li className="py-4"><Empty title="No tickets" sub="Create your first ticket with the form." /></li> : null}

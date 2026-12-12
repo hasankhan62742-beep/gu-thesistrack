@@ -3,7 +3,7 @@ import Link from "next/link";
 export default function ContactPage() {
   return (
     <div className="min-h-screen bg-paper">
-      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">Prototype — Proposed for Ghazi University.</div>
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">Prototype — Proposed for Ghazi University.</div>
       <header className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">
         <Link href="/" className="text-lg font-bold text-navy-900">GU ThesisTrack</Link>
         <Link href="/login" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white">Login</Link>

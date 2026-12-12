@@ -6,6 +6,9 @@
  */
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 export const isLiveBackend = API_BASE.length > 0;
+/** Explicit local-dev demo opt-in. Production never sets this, so demo
+ *  accounts/data/UI are unreachable there even if the API URL is missing. */
+export const isDemoMode = !isLiveBackend && process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
 export interface TokenResponse { access_token: string; token_type: "bearer"; tenant_id: string; roles: string[]; refresh_token?: string; mfa_setup_required?: boolean; }
 
@@ -325,7 +328,10 @@ export const api = {
   analyzeIntegrity(caseId: string, bodyText: string, referenceText: string) {
     return request("/integrity/analyze", { method: "POST", body: JSON.stringify({ case_id: caseId, body_text: bodyText, reference_text: referenceText }) });
   },
-  analyticsOverview() { return request("/analytics/overview"); },
+  analyticsOverview(): Promise<{ tenant_id: string; total_cases: number; total_scholars: number; cases_by_status: Record<string, number>; note: string }> { return request("/analytics/overview"); },
+  listAuditLogs(page = 1, pageSize = 100): Promise<{ id: string; actor_email: string; action: string; resource_type: string; resource_id: string; details: string; created_at: string }[]> {
+    return request(`/audit/logs?page=${page}&page_size=${pageSize}`);
+  },
   async health(): Promise<{ ok: boolean; status: number }> {
     if (!isLiveBackend) return { ok: false, status: 0 };
     try { const r = await fetch(`${API_BASE.replace(/\/api\/v1$/, "")}/health`); return { ok: r.ok, status: r.status }; }

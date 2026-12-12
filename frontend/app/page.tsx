@@ -1,13 +1,13 @@
 import Link from "next/link";
 import Image from "next/image";
-import { STAGES, CASES, STUDENTS, SUPERVISORS } from "@/lib/seed";
+import { STAGES } from "@/lib/catalog";
 import { ArrowRight, ShieldCheck, Fingerprint, Landmark, Bell, BarChart3, FileText, AlertTriangle, GraduationCap } from "lucide-react";
 
 export default function LandingPage() {
   const preview = STAGES.slice(0, 8);
   return (
     <div className="min-h-screen bg-paper">
-      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">
         Prototype — Proposed for Ghazi University.
       </div>
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
@@ -16,7 +16,7 @@ export default function LandingPage() {
           <span>
             <span className="block text-lg font-bold leading-tight text-navy-900">GU ThesisTrack</span>
             <span className="block text-xs text-muted">Research Lifecycle &amp; Thesis Governance</span>
-            <span className="mt-0.5 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A5A1D]">Prototype — Proposed for Ghazi University</span>
+            <span className="mt-0.5 inline-block rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#A34E08]">Prototype — Proposed for Ghazi University</span>
           </span>
         </div>
         <nav className="flex items-center gap-2">
@@ -94,10 +94,10 @@ export default function LandingPage() {
           <p className="mt-3 text-sm text-muted">…and 20 more stages, ending at Completed (stage 28).</p>
         </section>
 
-        <section className="mt-10 rounded-xl border border-[#E3C98F] bg-[#FBF5E8] p-6">
-          <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#A8842A]" /> Honest limits of this pilot</h2>
+        <section className="mt-10 rounded-xl border border-[#F3C48F] bg-[#FDF1E4] p-6">
+          <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#B95A0E]" /> Honest limits of this pilot</h2>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
-            <li>Real login is live (JWT, role-based access, audit log). Accounts are created by the university admin — there is no public sign-up and no demo password.</li>
+            <li>Real login is live (JWT, role-based access, audit log). Students and teachers create their own account with an email verification code; roles are granted by the university admin.</li>
             <li>WhatsApp, email notifications and Turnitin are NOT configured yet. WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
             <li>The live backend and database are connected (pilot). The system is a prototype proposed for Ghazi University — it is not yet an official university system.</li>
             <li>Document uploads are built, but private file storage is not configured yet in this pilot.</li>

@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, can, stageOf } from "@/lib/store";
-import { DEPARTMENTS, BASR_MEETING } from "@/lib/seed";
+import { DEPARTMENTS } from "@/lib/catalog";
+import { isLiveBackend } from "@/lib/api-client";
 import { Card, Btn, Badge, Field, inputCls, Empty, Denied } from "@/components/ui";
 import { Gavel, Search, Save, X } from "lucide-react";
 
@@ -32,8 +33,9 @@ export default function BasrQueuePage() {
   const [msg, setMsg] = useState("");
 
   const queue = useMemo(() => {
-    const prefix = store.tenantId === "gu-tenant-001" ? "TT-GU-" : "TT-DU-";
-    let list = store.cases.filter((c) => c.caseRef.startsWith(prefix) && ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
+    let list = isLiveBackend
+      ? store.cases.filter((c) => store.liveBasrQueueRefs.includes(c.caseRef))
+      : store.cases.filter((c) => c.caseRef.startsWith(store.tenantId === "gu-tenant-001" ? "TT-GU-" : "TT-DU-") && ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
     if (view === "urgent") list = list.filter((c) => (stageOf(store, c.currentStageId)?.slaDays ?? 0) >= 21);
     if (view === "synopsis") list = list.filter((c) => c.currentStageId === "stage-08");
     if (dept !== "all") list = list.filter((c) => c.departmentId === dept);
@@ -106,7 +108,7 @@ export default function BasrQueuePage() {
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead>
               <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
-                <th className="px-5 py-3 font-semibold">Student / Reg no</th><th className="px-5 py-3 font-semibold">Department</th><th className="px-5 py-3 font-semibold">Title / Supervisor</th><th className="px-5 py-3 font-semibold">Meeting date (demo)</th><th className="px-5 py-3 font-semibold">Stage</th><th className="px-5 py-3 font-semibold">Pending</th><th className="px-5 py-3 font-semibold">Required action</th><th className="px-5 py-3 font-semibold">Priority</th><th className="px-5 py-3 font-semibold">Row actions</th>
+                <th className="px-5 py-3 font-semibold">Student / Reg no</th><th className="px-5 py-3 font-semibold">Department</th><th className="px-5 py-3 font-semibold">Title / Supervisor</th><th className="px-5 py-3 font-semibold">Meeting date</th><th className="px-5 py-3 font-semibold">Stage</th><th className="px-5 py-3 font-semibold">Pending</th><th className="px-5 py-3 font-semibold">Required action</th><th className="px-5 py-3 font-semibold">Priority</th><th className="px-5 py-3 font-semibold">Row actions</th>
               </tr>
             </thead>
             <tbody>
@@ -150,7 +152,7 @@ export default function BasrQueuePage() {
           <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
             <div>
               <h2 className="text-[20px] font-semibold text-navy-900">Proposal review — {reviewCase.caseRef}</h2>
-              <p className="text-sm text-muted">{reviewCase.title} · Meeting {BASR_MEETING.meetingRef}</p>
+              <p className="text-sm text-muted">{reviewCase.title} · {reviewCase.caseRef}</p>
             </div>
             <button onClick={() => setReviewId(null)} className="rounded-lg border border-line p-2 text-ink hover:bg-paper" aria-label="Close review"><X className="h-4 w-4" /></button>
           </div>
@@ -179,7 +181,7 @@ export default function BasrQueuePage() {
             </div>
             <div>
               <p className="font-semibold text-navy-900">Decision panel</p>
-              <p className="mt-1 text-sm text-muted">Human decision only. Recording a decision changes the case stage, writes to the audit log and notifies the scholar in-app (DEMO — NOT SENT).</p>
+              <p className="mt-1 text-sm text-muted">Human decision only. In this pilot, recording a decision here is not yet connected to the live API — nothing is recorded until that connection is made.</p>
               <div className="mt-3 space-y-3">
                 <Field label="Decision">
                   <select className={inputCls} value={decision} onChange={(e) => setDecision(e.target.value)}>
@@ -190,10 +192,10 @@ export default function BasrQueuePage() {
                 <Field label="Remarks"><textarea className={inputCls} rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Remarks recorded with the decision…" /></Field>
                 <label className="flex items-start gap-2 rounded-lg border border-line bg-paper px-4 py-3 text-sm text-navy-900">
                   <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 accent-emerald-700" />
-                  <span>I confirm this decision is mine, made as BASR Director (demo), and I understand it will be recorded with a generated reference number.</span>
+                  <span>I confirm this decision is mine, made as BASR Director, and I understand it will be recorded with a generated reference number.</span>
                 </label>
                 <Btn onClick={submitDecision}><Gavel className="h-4 w-4" /> Record decision</Btn>
-                <p className="flex items-center gap-1.5 text-xs text-muted"><Save className="h-3.5 w-3.5" /> Reference numbers are generated as GU-BASR/DEMO/2026/NNN in sequence.</p>
+                <p className="flex items-center gap-1.5 text-xs text-muted"><Save className="h-3.5 w-3.5" /> Reference numbers are generated in sequence when a decision is recorded.</p>
               </div>
             </div>
           </div>

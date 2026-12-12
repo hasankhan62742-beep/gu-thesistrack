@@ -93,7 +93,7 @@ export default function IntegrityPage() {
             <ul className="divide-y divide-slate-100">
               {report.flags.map((f, i) => (
                 <li key={i} className="flex items-start gap-3 py-3">
-                  {f.severity === "fix_first" ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" /> : <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#A8842A]" />}
+                  {f.severity === "fix_first" ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" /> : <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#B95A0E]" />}
                   <div>
                     <p className="text-sm font-medium text-navy-900">{f.message} <Badge tone={f.severity === "fix_first" ? "red" : f.severity === "check" ? "amber" : "slate"}>{f.severity.replace("_", " ")} · {f.type.replace(/_/g, " ")}</Badge></p>
                     <p className="text-xs text-muted">{f.detail}</p>

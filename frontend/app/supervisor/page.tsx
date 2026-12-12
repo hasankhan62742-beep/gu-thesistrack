@@ -28,7 +28,7 @@ export default function SupervisorPage() {
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Supervisor Workspace</h1>
       <p className="mt-1 text-sm text-muted">
-        {isSupervisor ? `Assigned scholars for ${store.user?.name}.` : "Supervisors see only their assigned scholars. Switch to a supervisor account (sup1–sup8) to use this workspace."}
+        {isSupervisor ? `Assigned scholars for ${store.user?.name}.` : "Supervisors see only their assigned scholars. Your account does not have the supervisor role."}
       </p>
       {msg ? <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}</p> : null}
       {!isSupervisor ? <div className="mt-4"><Denied action="Use the Supervisor Workspace (supervisor role only)" /></div> : null}
@@ -44,7 +44,7 @@ export default function SupervisorPage() {
                 <p className="text-xs text-muted">Progress reports: {store.progressReports.filter((r) => r.caseId === c.id).length} · Meetings: {store.meetings.filter((m) => m.caseId === c.id).length}</p>
               </li>
             ))}
-            {cases.length === 0 ? <li className="py-4"><Empty title="No assigned scholars" sub="No cases are assigned to this supervisor in the current tenant." /></li> : null}
+            {cases.length === 0 ? <li className="py-4"><Empty title="No assigned scholars" sub="No cases are assigned to you yet." /></li> : null}
           </ul>
         </Card>
 

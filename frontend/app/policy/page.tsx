@@ -2,7 +2,7 @@
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore } from "@/lib/store";
-import { POLICY_DOC } from "@/lib/seed";
+import { POLICY_DOC } from "@/lib/catalog";
 import { Card, CardHeader, Badge } from "@/components/ui";
 
 export default function PolicyPage() {

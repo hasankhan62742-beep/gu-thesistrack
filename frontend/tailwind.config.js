@@ -5,15 +5,15 @@ module.exports = {
     extend: {
       colors: {
         // GU ThesisTrack design tokens (enterprise redesign, Dec 2026)
-        navy: { 950: "#0B1929", 900: "#10243A", 800: "#16324F", 700: "#1E4266", 600: "#24507F" },
-        emerald: { 50: "#EAF4EF", 100: "#D5E8DD", 200: "#A9D2BC", 300: "#7FBF9D", 600: "#23835F", 700: "#176B50", 800: "#125740", 900: "#0E4534" },
-        gold: { DEFAULT: "#C49A45", light: "#D9B36A", dark: "#9A7A32" },
+        navy: { 950: "#0F1E3A", 900: "#192F59", 800: "#213A68", 700: "#2A4A82", 600: "#35599B" },
+        emerald: { 50: "#EAF7EE", 100: "#D3F0DC", 200: "#A8E0BB", 300: "#74CC93", 400: "#3DB166", 500: "#3DB166", 600: "#2B9A58", 700: "#1E7A46", 800: "#17603A", 900: "#124A2D" },
+        gold: { DEFAULT: "#EF7F22", light: "#F59A4D", dark: "#B95A0E" },
         paper: "#F3F6F8",
         ink: "#172638",
         muted: "#687789",
         line: "#E3E9EF",
-        success: "#16835D",
-        warning: "#D49A35",
+        success: "#1E7A46",
+        warning: "#EA9A37",
         danger: "#C94D4D",
         info: "#3975B8",
       },

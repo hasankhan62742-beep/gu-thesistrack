@@ -1,16 +1,27 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, downloadCsv } from "@/lib/store";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
+import { api as apiClient, isLiveBackend } from "@/lib/api-client";
 import { Download } from "lucide-react";
 
 export default function AuditPage() {
   const store = useStore();
+  const [liveRows, setLiveRows] = useState<{ id: string; actor: string; role: string; action: string; caseRef?: string; detail: string; at: string }[] | null>(null);
+  const [liveError, setLiveError] = useState("");
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    apiClient.listAuditLogs().then((rows) => setLiveRows(rows.map((r) => ({
+      id: r.id, actor: r.actor_email, role: r.resource_type, action: r.action,
+      detail: r.details, at: r.created_at,
+    })))).catch((e) => setLiveError(e instanceof Error ? e.message : "Could not load audit logs."));
+  }, []);
+  const auditRows = isLiveBackend ? (liveRows ?? []) : store.audit;
   const [q, setQ] = useState("");
   const [action, setAction] = useState("all");
-  const actions = [...new Set(store.audit.map((a) => a.action))].sort();
-  const list = store.audit.filter((a) =>
+  const actions = [...new Set(auditRows.map((a) => a.action))].sort();
+  const list = auditRows.filter((a) =>
     (action === "all" || a.action === action) &&
     (!q || (a.actor + a.action + a.detail + (a.caseRef ?? "")).toLowerCase().includes(q.toLowerCase())));
 
@@ -19,13 +30,15 @@ export default function AuditPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">Audit Logs</h1>
-          <p className="mt-1 text-sm text-muted">{store.audit.length} entries · Every action in this app appends here — including denied attempts ({store.deniedAttempts}).</p>
+          <p className="mt-1 text-sm text-muted">{isLiveBackend ? `${auditRows.length} entries · Append-only audit trail from the live database.` : `${auditRows.length} entries · Every action in this app appends here — including denied attempts (${store.deniedAttempts}).`}</p>
         </div>
         <Btn variant="secondary" onClick={() => { downloadCsv("gu-thesistrack-audit.csv", ["at", "actor", "role", "action", "case_ref", "detail"], list.map((a) => [a.at, a.actor, a.role, a.action, a.caseRef ?? "", a.detail])); }}>
           <Download className="h-4 w-4" /> Export CSV
         </Btn>
       </div>
 
+      {liveError ? <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{liveError}</p> : null}
+      {isLiveBackend && liveRows === null && !liveError ? <p className="mt-4 text-sm text-muted">Loading audit logs…</p> : null}
       <Card className="mt-5 p-4">
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Search"><input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Actor, action, case ref, detail…" /></Field>

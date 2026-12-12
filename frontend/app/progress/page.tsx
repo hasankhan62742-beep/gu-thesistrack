@@ -11,7 +11,7 @@ export default function ProgressPage() {
   const store = useStore();
   const cases = visibleCases(store);
   const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
-  const [period, setPeriod] = useState("Q1 2026 (demo)");
+  const [period, setPeriod] = useState("2026-Q1");
   const [vals, setVals] = useState<Record<string, number>>({ literature: 50, methodology: 40, data: 30, analysis: 20, writing: 25 });
   const [feedback, setFeedback] = useState("");
   const [meetingDate, setMeetingDate] = useState("");

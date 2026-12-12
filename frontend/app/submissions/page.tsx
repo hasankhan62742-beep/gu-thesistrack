@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
 import Shell from "@/components/Shell";
+import { isLiveBackend } from "@/lib/api-client";
 import { useStore, visibleCases, can } from "@/lib/store";
-import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied } from "@/components/ui";
+import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Denied , LiveEmpty } from "@/components/ui";
 import { Send, CheckCircle2, RotateCcw } from "lucide-react";
 
 export default function SubmissionsPage() {
@@ -42,6 +43,14 @@ export default function SubmissionsPage() {
     setMsg(`Submission marked ${status.replace("_", " ")}${reviewNote[id] ? ` — note: ${reviewNote[id]}` : ""}. Reviewer and timestamp recorded.`);
   };
 
+  if (isLiveBackend) {
+    return (
+      <Shell>
+        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Thesis Submissions</h1>
+        <div className="mt-5"><LiveEmpty title="No submissions yet" sub="Synopsis and thesis submissions will appear here once they are created in the live system. Document upload is available in the Document Center." /></div>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Submission Center</h1>
