@@ -17,7 +17,7 @@ import {
   Landmark, BookOpen, UserCheck, Mic, ShieldCheck, Fingerprint, Bell, LifeBuoy,
   BarChart3, Settings, ScrollText, BookMarked, FlaskConical, LogOut, RotateCcw,
   Users, Building2, Route, ClipboardList, CalendarDays, Gavel, FileCheck2,
-  Search, ChevronLeft, ChevronRight, ChevronDown, Menu, Lock, X,
+  Search, ChevronLeft, ChevronRight, ChevronDown, Menu, Lock, X, KeyRound,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -298,6 +298,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                       <RotateCcw className="h-4 w-4" /> Reset demo data
                     </button>
                   ) : null}
+                  <Link href="/change-password" onClick={() => setProfileOpen(false)}
+                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-ink hover:bg-paper">
+                    <KeyRound className="h-4 w-4" /> Change password
+                  </Link>
                   <button onClick={() => { store.logout(); router.replace("/login"); }}
                     className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-danger hover:bg-paper">
                     <LogOut className="h-4 w-4" /> Sign out

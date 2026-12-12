@@ -189,6 +189,15 @@ export const api = {
     clearTokens();
   },
   me(): Promise<UserMe> { return request<UserMe>("/auth/me"); },
+  /** Change the signed-in user's password. The backend revokes ALL
+   *  refresh tokens, so every session (including this one) must sign
+   *  in again with the new password afterwards. */
+  changePassword(currentPassword: string, newPassword: string): Promise<{ detail: string }> {
+    return request<{ detail: string }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+  },
   /** Admin only: tenant-scoped user list for Users & Roles. */
   listUsers(): Promise<AdminUser[]> { return request<AdminUser[]>("/admin/users"); },
   /** Admin only: replace a user's role set (how BASR/supervisor/etc.
