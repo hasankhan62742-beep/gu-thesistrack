@@ -1,8 +1,8 @@
 """Per-request Postgres Row-Level Security (RLS) session context (Layer 2).
 
-Mechanism: for every authenticated request the app sets three
-transaction-local settings on the connection the request's session
-uses — ``app.tenant_id``, ``app.user_id`` and ``app.user_role`` — via
+Mechanism: for every request the app sets three transaction-local
+settings on the connection the request's session uses —
+``app.tenant_id``, ``app.user_id`` and ``app.user_role`` — via
 ``SELECT set_config(..., true)`` (equivalent to SET LOCAL). The policies
 in ``db/migrations/0003_rls.sql`` read those settings with
 ``current_setting('app.tenant_id', true)``.
@@ -14,17 +14,36 @@ the transaction and would otherwise drop the SET LOCAL values). The
 values are transaction-local, so they can never leak to another
 request through the connection pool.
 
+Unauthenticated requests get an explicit EMPTY context (''), never an
+unset one: an unset custom GUC reads back as NULL on a fresh
+connection but as '' through the Supabase pooler, and the bootstrap
+policies (migration 0013) treat '' and NULL alike. Setting '' on
+every transaction begin also guarantees a pooled connection can never
+carry a stale tenant from a previous request.
+
+Unauthenticated endpoints that resolve a tenant mid-request (login,
+register, verify-email, forgot/reset password, refresh, logout) call
+``set_rls_tenant`` once the tenant is known; the listener then
+re-applies that tenant on every subsequent transaction begin, so
+writes after a mid-request commit (e.g. the audit row after a failed
+login) stay inside the tenant policy.
+
 Only PostgreSQL: on SQLite (local dev / tests) this is a no-op.
 ``get_db`` resolves the user from the request's Bearer token without
-touching the database; an absent/invalid token means no context is
-set and RLS then fails closed (no rows) for tenant tables.
+touching the database.
 """
 from __future__ import annotations
+
+import logging
 
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from .auth import CurrentUser, decode_token
+
+logger = logging.getLogger(__name__)
+
+_STATE_KEY = "rls_context"
 
 
 def _primary_role_for_rls(roles: list[str]) -> str:
@@ -68,24 +87,77 @@ def user_from_bearer(request) -> CurrentUser | None:
         return None
 
 
-def install_rls_context(session: Session, user: CurrentUser | None) -> None:
-    """Attach the after_begin listener that sets RLS context (Postgres only)."""
-    if user is None:
-        return
+def _is_postgres(session: Session) -> bool:
     try:
-        if session.bind.dialect.name != "postgresql":
-            return
+        return session.bind is not None and session.bind.dialect.name == "postgresql"
     except Exception:
-        return
+        return False
 
-    tenant_id, user_id, role = user.tenant_id, user.id, _primary_role_for_rls(user.roles)
+
+def _apply(session: Session) -> None:
+    state = session.info.get(_STATE_KEY)
+    if state is None:
+        return
+    session.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"),
+        {"t": state["tenant_id"]})
+    session.execute(
+        text("SELECT set_config('app.user_id', :u, true)"),
+        {"u": state["user_id"]})
+    session.execute(
+        text("SELECT set_config('app.user_role', :r, true)"),
+        {"r": state["role"]})
+
+
+def install_rls_context(session: Session, user: CurrentUser | None) -> None:
+    """Attach the after_begin listener that sets RLS context (Postgres only).
+
+    Authenticated: the token's tenant/user/role. Unauthenticated: an
+    explicit empty context, so bootstrap policies see '' (never a
+    stale pooled value) and tenant policies fail closed."""
+    if not _is_postgres(session):
+        return
+    if user is None:
+        state = {"tenant_id": "", "user_id": "", "role": ""}
+    else:
+        state = {"tenant_id": user.tenant_id, "user_id": user.id,
+                 "role": _primary_role_for_rls(user.roles)}
+    session.info[_STATE_KEY] = state
 
     def _on_begin(sess, transaction, connection):
+        current = sess.info.get(_STATE_KEY)
+        if current is None:
+            return
         connection.execute(
-            text("SELECT set_config('app.tenant_id', :t, true)"), {"t": tenant_id})
+            text("SELECT set_config('app.tenant_id', :t, true)"),
+            {"t": current["tenant_id"]})
         connection.execute(
-            text("SELECT set_config('app.user_id', :u, true)"), {"u": user_id})
+            text("SELECT set_config('app.user_id', :u, true)"),
+            {"u": current["user_id"]})
         connection.execute(
-            text("SELECT set_config('app.user_role', :r, true)"), {"r": role})
+            text("SELECT set_config('app.user_role', :r, true)"),
+            {"r": current["role"]})
 
     event.listen(session, "after_begin", _on_begin)
+
+
+def set_rls_tenant(session: Session, tenant_id: str) -> None:
+    """Record the resolved tenant for this request and apply it now.
+
+    The after_begin listener re-applies it after every commit, so
+    tenant-scoped writes later in the request (audit rows, refresh
+    tokens) pass the FORCED-RLS policies under the restricted app
+    role. No-op on SQLite."""
+    if not _is_postgres(session):
+        return
+    state = session.info.get(_STATE_KEY)
+    if state is None:
+        # get_db normally installs the listener; if a caller built the
+        # session by hand, install the empty-context listener first.
+        install_rls_context(session, None)
+        state = session.info[_STATE_KEY]
+    state["tenant_id"] = tenant_id
+    try:
+        _apply(session)
+    except Exception:
+        logger.exception("Failed to set RLS tenant context")

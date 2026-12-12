@@ -313,7 +313,11 @@ def test_rls_static_coverage_of_every_tenant_table():
     assert "ADD COLUMN IF NOT EXISTS" in sql
     assert "CREATE TABLE IF NOT EXISTS refresh_tokens" in sql
     # The users bootstrap exception is present and documented.
-    assert "users_select" in sql and "OR current_setting('app.tenant_id', true) IS NULL" in sql
+    assert "users_select" in sql
+    # Bootstrap policies must treat '' like NULL (migration 0013): an
+    # unset GUC reads back as '' through the Supabase pooler, and the
+    # plain IS NULL form broke login under the restricted app role.
+    assert "NULLIF(current_setting('app.tenant_id', true), '') IS NULL" in sql
     assert "DOCUMENTED EXCEPTION" in sql
     # Row scoping for the highest-risk tables.
     for table in ("research_cases", "thesis_documents", "progress_reports",

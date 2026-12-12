@@ -110,14 +110,15 @@ _FORGOT_MESSAGE = ("If an account exists for this email, a 6-digit "
 
 
 def _set_tenant_context(db: Session, tenant_id: str) -> None:
-    """Set the transaction-local RLS context (Postgres only; no-op on
-    SQLite) so tenant-scoped INSERT/UPDATE pass the FORCED-RLS policies."""
-    try:
-        if db.bind is not None and db.bind.dialect.name == "postgresql":
-            db.execute(text("SELECT set_config('app.tenant_id', :t, true)"),
-                       {"t": tenant_id})
-    except Exception:
-        logger.exception("Failed to set RLS tenant context")
+    """Record the resolved tenant in the request's RLS context
+    (Postgres only; no-op on SQLite). The after_begin listener in
+    app/rls.py re-applies it after every commit, so tenant-scoped
+    writes later in the request pass the FORCED-RLS policies under
+    the restricted app role (a bare set_config would be dropped by
+    the first mid-request commit — e.g. the audit row written after
+    a failed login)."""
+    from ..rls import set_rls_tenant
+    set_rls_tenant(db, tenant_id)
 
 
 def _hash_verification_code(user_id: str, code: str) -> str:

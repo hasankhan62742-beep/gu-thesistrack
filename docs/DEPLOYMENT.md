@@ -76,3 +76,25 @@ After this code deploys, in order:
    deliberately, then drain once from Admin → Integrations → outbox
    with one test message. Notification email shares the Resend daily
    quota with verification codes (outreach cap 80/day, ≥20 reserved).
+
+## 8. Migration 0013 + RLS switch retry (12 Dec 2026)
+The first thesistrack_app switch was rolled back: login returned 401
+for correct credentials. Root cause: the bootstrap policies tested
+`current_setting('app.tenant_id', true) IS NULL`, but the pooled
+connection presents an unset GUC as '' (empty string), so the login
+lookup matched zero rows. Fix, in order:
+1. Supabase SQL Editor: run
+   `db/migrations/0013_rls_bootstrap_empty_context.sql` whole, once
+   (idempotent; safe while still on the postgres connection).
+2. SQL Editor: set a FRESH password for thesistrack_app
+   (`ALTER ROLE thesistrack_app PASSWORD '<generated>';` — dashboard
+   only, never chat/repo; do not reuse the failed attempt's password).
+3. Render: update DATABASE_URL username to
+   `thesistrack_app.vezslvrrsrpcqruizwhk` (same pooler host/port/db)
+   with the fresh password; redeploy.
+4. Verify: `/health` ok, admin login works, one write (case comment)
+   succeeds, refresh rotation works, a failed login still returns 401
+   (not 500).
+Rollback if login breaks again: reset the postgres role password in
+the SQL Editor, point DATABASE_URL back to
+`postgres.vezslvrrsrpcqruizwhk` with it, redeploy, verify login.

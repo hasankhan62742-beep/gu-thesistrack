@@ -152,12 +152,8 @@ def create_user(body: schemas.UserCreate, db: Session = Depends(get_db),
 def _set_tenant_context(db: Session, tenant_id: str) -> None:
     """Transaction-local RLS context (Postgres only) so tenant-scoped
     writes pass the FORCED-RLS policies — same pattern as self-signup."""
-    try:
-        if db.bind is not None and db.bind.dialect.name == "postgresql":
-            db.execute(text("SELECT set_config('app.tenant_id', :t, true)"),
-                       {"t": tenant_id})
-    except Exception:
-        pass
+    from ..rls import set_rls_tenant
+    set_rls_tenant(db, tenant_id)
 
 
 def _admin_user_out(db: Session, u: models.User,
