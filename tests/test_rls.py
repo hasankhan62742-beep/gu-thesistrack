@@ -284,14 +284,16 @@ def test_rls_context_survives_commit_via_app_listener(pg_engine, pg_owner_engine
 
 # ------------------------------------------------------------------ static
 def test_rls_static_coverage_of_every_tenant_table():
-    """Every tenant-scoped table in the models must appear in 0003 with
+    """Every tenant-scoped table in the models must appear in the
+    migrations (0003, plus later ones such as 0009 for new tables) with
     ENABLE + FORCE + a policy. Runs without Postgres."""
     import sys
     sys.path.insert(0, str(REPO / "backend"))
     from app.database import Base
     import app.models  # noqa: F401  (registers the tables)
 
-    sql = MIG_0003.read_text()
+    sql = "\n".join(
+        f.read_text() for f in sorted((REPO / "db" / "migrations").glob("*.sql")))
     tenant_tables = sorted(t.name for t in Base.metadata.tables.values()
                            if "tenant_id" in t.columns)
     assert len(tenant_tables) >= 49, tenant_tables

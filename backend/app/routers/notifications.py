@@ -7,6 +7,8 @@ in-app notifications to any user_id or WhatsApp messages to any phone
 number, because the send endpoints only required authentication.
 Sends are now Pydantic-validated bodies, not raw query params, and the
 in-app target must belong to the caller's tenant."""
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from ..auth import CurrentUser, assert_same_tenant, get_current_user, require_permission
@@ -112,3 +114,42 @@ def send_whatsapp(body: schemas.WhatsappSendRequest,
 def webhook_verify(payload: bytes, signature: str):
     # Signature verification helper; returns False when no secret configured.
     return {"valid": verify_whatsapp_signature(payload, signature)}
+
+
+@router.post("/{notification_id}/read")
+def mark_notification_read(notification_id: str,
+                           db: Session = Depends(get_db),
+                           user: CurrentUser = Depends(get_current_user)):
+    """Mark one of YOUR notifications read (persisted read_at).
+
+    Scoped to the caller's own rows in their tenant: another user's
+    notification is a 404, so existence never leaks."""
+    row = db.query(models.Notification).filter(
+        models.Notification.id == notification_id,
+        models.Notification.tenant_id == user.tenant_id,
+        models.Notification.user_id == user.id).first()
+    if not row:
+        raise HTTPException(404, "Notification not found")
+    if row.read_at is None:
+        row.read_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"id": row.id, "read_at": row.read_at.isoformat()}
+
+
+@router.post("/read-all")
+def mark_all_notifications_read(db: Session = Depends(get_db),
+                                user: CurrentUser = Depends(get_current_user)):
+    """Mark all of the caller's unread notifications read."""
+    now = datetime.now(timezone.utc)
+    updated = db.query(models.Notification).filter(
+        models.Notification.tenant_id == user.tenant_id,
+        models.Notification.user_id == user.id,
+        models.Notification.read_at.is_(None)).update(
+        {"read_at": now}, synchronize_session=False)
+    db.add(models.AuditLog(
+        tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
+        action="notification.read_all", resource_type="user",
+        resource_id=user.id,
+        details=f"Marked {updated} notification(s) read."))
+    db.commit()
+    return {"updated": updated, "read_at": now.isoformat()}

@@ -257,6 +257,11 @@ class ResearchCase(Base, _TenantMixin):
     title_urdu = Column(Text)
     research_area = Column(String(255))
     current_stage_id = Column(String(36), ForeignKey("workflow_stages.id"))
+    # Stored workflow position (migration 0009): the 1-28 stage order is
+    # the source of truth; progress_percent is derived FROM it on every
+    # transition, never the other way round.
+    current_stage_order = Column(Integer, default=1, server_default="1", nullable=False)
+    stage_entered_at = Column(DateTime(timezone=True), default=_now)
     current_status = Column(String(30), default="not_started")
     progress_percent = Column(Integer, default=0)
     basr_ref = Column(String(100))  # e.g. GU-BASR/109/26 style ref, when issued
@@ -446,14 +451,51 @@ class BasrAgendaItem(Base, _TenantMixin):
 class BasrDecision(Base, _TenantMixin):
     __tablename__ = "basr_decisions"
     id = Column(String(36), primary_key=True, default=_uuid)
-    agenda_item_id = Column(String(36), ForeignKey("basr_agenda_items.id"), nullable=False)
+    # Optional since migration 0009: a decision may be recorded for a
+    # queued case before a meeting/agenda item exists; when supplied
+    # they are validated in-tenant by the router.
+    agenda_item_id = Column(String(36), ForeignKey("basr_agenda_items.id"), nullable=True)
     case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
-    meeting_id = Column(String(36), ForeignKey("basr_meetings.id"), nullable=False)
+    meeting_id = Column(String(36), ForeignKey("basr_meetings.id"), nullable=True)
     decision_type = Column(String(40), nullable=False)  # approved, approved_with_conditions, revision_required, deferred, rejected
     decision_date = Column(Date, nullable=False)
     approval_ref = Column(String(100))
     decision_maker = Column(String(255), nullable=False)
     remarks = Column(Text)
+    # Conditions attached to an approved_with_conditions decision (0009).
+    conditions = Column(Text)
+
+
+class CaseStageHistory(Base, _TenantMixin):
+    """Append-only stage-transition trail (migration 0009).
+
+    One row per advance/return/BASR-decision effect, with the actor and
+    the reason — the workflow audit trail the UI Activity tab reads.
+    Orders are stored as integers (the 28-stage engine), not FKs to
+    workflow_stages rows, because the pilot tenant has no seeded
+    workflow_stages rows and the engine catalogue is code-configured.
+    """
+    __tablename__ = "case_stage_history"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
+    from_stage_order = Column(Integer)
+    to_stage_order = Column(Integer, nullable=False)
+    action = Column(String(50), nullable=False)  # advance, return, basr_decision, created
+    actor_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    actor_email = Column(String(255))
+    reason = Column(Text)
+    is_override = Column(Boolean, default=False, server_default="0", nullable=False)
+
+
+class CaseComment(Base, _TenantMixin):
+    """Case discussion comments (migration 0009). Author from JWT only."""
+    __tablename__ = "case_comments"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    case_id = Column(String(36), ForeignKey("research_cases.id"), nullable=False, index=True)
+    author_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    author_name = Column(String(255))
+    author_role = Column(String(100))
+    body = Column(Text, nullable=False)
 
 
 class PolicyDocument(Base, _TenantMixin):

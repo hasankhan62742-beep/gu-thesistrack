@@ -117,9 +117,11 @@ def test_basr_director_decide_only_in_decidable_state(api):
     r = client.get("/api/v1/research-cases/case-1/capabilities", headers=basr_h())
     b = _blocked(r.json(), "record_basr_decision")
     assert b is not None and "submitted or under review" in b["reason"]
-    # Move the case to "submitted" -> decide allowed.
+    # Move the case into a BASR stage, submitted -> decide allowed
+    # (workflow wiring: decidable = stages 8-10 + submitted/under review).
     case = db.query(models.ResearchCase).filter(models.ResearchCase.id == "case-1").first()
     case.current_status = "submitted"
+    case.current_stage_order = 8
     db.commit()
     r = client.get("/api/v1/research-cases/case-1/capabilities", headers=basr_h())
     assert "record_basr_decision" in r.json()["allowedActions"]

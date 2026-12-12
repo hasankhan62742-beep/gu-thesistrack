@@ -37,11 +37,16 @@ psql "postgresql://thesistrack:<pw>@localhost:5432/thesistrack" -f db/migrations
 8. Set up error monitoring + log shipping before go-live.
 
 ## 5. Migrations
-This repo ships plain-SQL migrations (`db/migrations/0001_initial.sql`,
-`0002_seed_demo.sql`) generated from the SQLAlchemy models. Alembic is in
-`requirements.txt` for the next step: initialise it (`alembic init`) and
-autogenerate future revisions from `app/models.py` — do not hand-edit
-`0001_initial.sql` after it has run anywhere.
+This repo ships plain-SQL migrations in `db/migrations/` (0001 initial,
+0003 RLS, 0004 audit append-only, 0005 outbox, 0006 upload sessions,
+0007 email verification, 0008 user profiles, 0009 BASR/workflow wiring;
+0002 is the demo seed — never in production). They are idempotent and
+run in order in the Supabase SQL Editor. **After deploying code that
+adds a migration, run that migration before using the new feature** —
+until then the affected endpoints return an honest 503 ("database
+migration has not been applied yet") and login keeps working.
+Migration 0009 (BASR decisions + stage transitions + comments) must be
+run for those features to work live.
 
 ## 6. Frontend
 Build the Next.js app per `frontend/ARCHITECTURE.md`, point

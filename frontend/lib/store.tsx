@@ -23,7 +23,7 @@ export interface Submission { id: string; caseId: string; caseRef: string; kind:
 export interface ProgressReport { id: string; caseId: string; caseRef: string; period: string; literature: number; methodology: number; data: number; analysis: number; writing: number; supervisorFeedback?: string; meetingDate?: string; createdBy: string; createdAt: string; content?: string; }
 export interface MeetingRecord { id: string; caseId: string; caseRef: string; date: string; notes: string; recordedBy: string; }
 export interface Viva { id: string; caseId: string; caseRef: string; date: string; time: string; venue: string; committee: string; outcome?: string; corrections?: string; recordedBy?: string; }
-export interface BasrDecision { id: string; caseId: string; caseRef: string; meetingRef: string; decision: string; approvalRef: string; decisionMaker: string; remarks: string; date: string; }
+export interface BasrDecision { id: string; caseId: string; caseRef: string; meetingRef: string; decision: string; approvalRef: string; decisionMaker: string; remarks: string; conditions?: string; date: string; }
 export interface AppNotification { id: string; userId: string; caseId: string; caseRef?: string; eventType: string; channel: string; title: string; body: string; status: string; read: boolean; createdAt: string; simulated?: boolean; }
 export interface Ticket { id: string; subject: string; category: string; status: "open" | "in_progress" | "resolved"; createdBy: string; createdAt: string; messages: { by: string; text: string; at: string }[]; }
 export interface AuditEntry { id: string; at: string; actor: string; role: string; action: string; caseRef?: string; detail: string; }
@@ -139,9 +139,15 @@ interface StoreApi extends StoreState {
   logAudit: (action: string, detail: string, caseRef?: string) => void;
   deny: (action: string, detail: string, caseRef?: string) => void;
   addNotification: (n: Omit<AppNotification, "id" | "read" | "createdAt" | "status"> & { status?: string }) => void;
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
   recordDecision: (caseId: string, decision: string, remarks: string) => BasrDecision | null;
+  /** Live BASR decision via the API (server-generated reference). */
+  recordDecisionLive: (caseId: string, decision: string, remarks: string, conditions?: string) => Promise<{ ok: boolean; error?: string; decision?: BasrDecision }>;
+  /** Live stage advance/return via the API (server-enforced rules). */
+  moveCaseStageLive: (caseId: string, action: "advance" | "return", targetOrder?: number, reason?: string) => Promise<{ ok: boolean; error?: string; message?: string }>;
+  /** Load persisted comments for one case (live mode). */
+  loadCaseComments: (caseId: string) => Promise<void>;
   reviewSubmission: (id: string, status: "approved" | "revision_requested", note: string) => void;
   scheduleViva: (v: Omit<Viva, "id">) => void;
   recordVivaOutcome: (id: string, outcome: string, corrections: string) => void;
@@ -152,7 +158,7 @@ interface StoreApi extends StoreState {
   addTicket: (subject: string, category: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   respondTicket: (id: string, text: string) => void;
   setTicketStatus: (id: string, status: Ticket["status"]) => void;
-  addComment: (caseId: string, text: string) => void;
+  addComment: (caseId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   addEvaluation: (e: Omit<ExaminerEvaluation, "id" | "submittedAt">) => void;
   addSimilarityReport: (r: Omit<SimilarityReport, "id" | "uploadedAt">) => void;
   updateStage: (stageId: string, patch: Partial<WorkflowStage>) => void;
@@ -289,29 +295,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       syncLiveData: async () => {
         if (!isLiveBackend) return;
         try {
-          const [cases, notifications, reports, meetings, tickets, docs, queue] = await Promise.all([
+          const [cases, notifications, reports, meetings, tickets, docs, queue, decisions] = await Promise.all([
             apiClient.listCases(1, 100), apiClient.listNotifications().catch(() => []),
             apiClient.listProgressReports().catch(() => []), apiClient.listMeetings().catch(() => []),
             apiClient.listTickets().catch(() => []), apiClient.listDocuments().catch(() => []),
             apiClient.listBasrQueue().catch(() => []),
+            apiClient.listBasrDecisions().catch(() => []),
           ]);
-          // The API does not yet return a workflow-stage id for a case
-          // (current_stage_id is null until a transition is recorded), so
-          // the displayed stage is derived from progress percent with the
-          // same (order-1)/28 formula the workflow engine uses. Documented
-          // in frontend/README.md; BASR queue uses the real /basr/queue
-          // endpoint instead of the derived stage.
-          const stageIdFor = (c: { current_stage_id: string | null; progress_percent: number }) => {
-            if (c.current_stage_id && /^stage-\d{2}$/.test(c.current_stage_id)) return c.current_stage_id;
-            const order = Math.min(28, Math.max(1, Math.round((c.progress_percent / 100) * 28) + 1));
+          // Stored stage order (migration 0009) is the source of truth
+          // for the Research Journey. The progress-derived fallback only
+          // covers an older API that does not send the stored order yet.
+          const stageIdFor = (c: { current_stage_order?: number; progress_percent: number }) => {
+            const order = c.current_stage_order && c.current_stage_order >= 1
+              ? Math.min(28, c.current_stage_order)
+              : Math.min(28, Math.max(1, Math.round((c.progress_percent / 100) * 28) + 1));
             return `stage-${String(order).padStart(2, "0")}`;
           };
           const mappedCases: ResearchCase[] = cases.map((c) => ({
             id: c.id, caseRef: c.case_ref, studentId: c.student_id,
-            studentName: `Scholar ${c.student_id.slice(0, 8)}`, registrationNo: "",
-            supervisorId: "", supervisorName: "", title: c.title, researchArea: "",
+            studentName: c.student_name ?? `Scholar ${c.student_id.slice(0, 8)}`,
+            registrationNo: c.registration_no ?? "",
+            supervisorId: c.supervisor_id ?? "", supervisorName: c.supervisor_name ?? "",
+            title: c.title, researchArea: c.research_area ?? "",
             currentStageId: stageIdFor(c), status: c.current_status,
-            progressPercent: c.progress_percent, departmentId: "", programId: "",
+            progressPercent: c.progress_percent,
+            departmentId: c.department_id ?? "", departmentName: c.department_name ?? undefined,
+            programId: "", stageEnteredAt: c.stage_entered_at, basrRef: c.basr_ref,
           }));
           const refOf = (caseId: string) => mappedCases.find((x) => x.id === caseId)?.caseRef ?? "";
           const pct = (content: string, label: string) => {
@@ -322,6 +331,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             ...s,
             cases: mappedCases,
             liveBasrQueueRefs: queue.map((q) => q.case_ref),
+            basrDecisions: decisions.map((d) => ({
+              id: d.id, caseId: d.case_id, caseRef: d.case_ref ?? "",
+              meetingRef: d.meeting_ref ?? "—", decision: d.decision_type,
+              approvalRef: d.approval_ref ?? "", decisionMaker: d.decision_maker,
+              remarks: d.remarks ?? "", conditions: d.conditions ?? undefined,
+              date: d.decision_date,
+            })),
             notifications: notifications.map((n) => ({
               id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
               eventType: n.event_type, channel: n.channel, title: n.title, body: n.body,
@@ -407,11 +423,70 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logAudit: (action, detail, caseRef) => setState((s) => pushAudit(s, action, detail, caseRef)),
       deny: (action, detail, caseRef) => { pushToast(`Permission denied: ${action}. The attempt was written to the audit log.`, "error"); setState((s) => pushAudit({ ...s, deniedAttempts: s.deniedAttempts + 1 }, "permission_denied", `Denied: ${action} — ${detail}`, caseRef)); },
       addNotification: (n) => setState((s) => ({ ...s, notifications: [{ ...n, id: uid("notif"), read: false, createdAt: now(), status: n.status ?? "sent" }, ...s.notifications] })),
-      markNotificationRead: (id) => setState((s) => ({ ...s, notifications: s.notifications.map((x) => x.id === id ? { ...x, read: true } : x) })),
-      markAllNotificationsRead: () => setState((s) => ({ ...s, notifications: s.notifications.map((x) => ({ ...x, read: true })) })),
+      markNotificationRead: async (id) => {
+        if (state.live) {
+          try { await apiClient.markNotificationRead(id); }
+          catch (e) { pushToast(e instanceof Error ? e.message : "Could not mark the notification read.", "error"); return; }
+        }
+        setState((s) => ({ ...s, notifications: s.notifications.map((x) => x.id === id ? { ...x, read: true } : x) }));
+      },
+      markAllNotificationsRead: async () => {
+        if (state.live) {
+          try { await apiClient.markAllNotificationsRead(); }
+          catch (e) { pushToast(e instanceof Error ? e.message : "Could not mark notifications read.", "error"); return; }
+        }
+        setState((s) => ({ ...s, notifications: s.notifications.map((x) => ({ ...x, read: true })) }));
+      },
+      recordDecisionLive: async (caseId, decision, remarks, conditions) => {
+        if (!state.live) return { ok: false, error: "Live backend not configured." };
+        try {
+          const d = await apiClient.recordBasrDecision(caseId, decision, remarks, conditions);
+          await built.syncLiveData();
+          const mapped: BasrDecision = {
+            id: d.id, caseId: d.case_id, caseRef: d.case_ref ?? "",
+            meetingRef: d.meeting_ref ?? "—", decision: d.decision_type,
+            approvalRef: d.approval_ref ?? "", decisionMaker: d.decision_maker,
+            remarks: d.remarks ?? "", conditions: d.conditions ?? undefined,
+            date: d.decision_date,
+          };
+          pushToast(`BASR decision recorded for ${mapped.caseRef}: ${decision.replace(/_/g, " ")} (${mapped.approvalRef}).`, "success");
+          return { ok: true, decision: mapped };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : "Could not record the BASR decision." };
+        }
+      },
+      moveCaseStageLive: async (caseId, action, targetOrder, reason) => {
+        if (!state.live) return { ok: false, error: "Live backend not configured." };
+        try {
+          const r = await apiClient.transitionCase(caseId, action, targetOrder, reason);
+          await built.syncLiveData();
+          return { ok: true, message: r.message };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : "Transition failed." };
+        }
+      },
+      loadCaseComments: async (caseId) => {
+        if (!state.live) return;
+        try {
+          const rows = await apiClient.listCaseComments(caseId);
+          setState((s) => ({
+            ...s,
+            comments: [
+              ...rows.map((r) => ({
+                id: r.id, caseId: r.case_id,
+                by: r.author_name ?? "User", text: r.body,
+                at: r.created_at ?? "",
+              })),
+              ...s.comments.filter((x) => x.caseId !== caseId),
+            ],
+          }));
+        } catch (e) {
+          pushToast(e instanceof Error ? e.message : "Could not load comments.", "error");
+        }
+      },
       recordDecision: (caseId, decision, remarks) => {
         if (state.live) {
-          pushToast("BASR decisions are not yet wired to the API in this build — nothing was recorded. Use the API directly until the BASR workspace is connected.", "error");
+          pushToast("Use the BASR workspace decision panel — it records to the live API.", "error");
           return null;
         }
         const c = state.cases.find((x) => x.id === caseId);
@@ -539,13 +614,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       respondTicket: (id, text) => setState((s) => ({ ...s, tickets: s.tickets.map((t) => t.id === id ? { ...t, messages: [...t.messages, { by: s.user?.name ?? "Support (demo)", text, at: now() }] } : t) })),
       setTicketStatus: (id, status) => setState((s) => ({ ...s, tickets: s.tickets.map((t) => t.id === id ? { ...t, status } : t) })),
-      addComment: (caseId, text) => setState((s) => {
-        const c = s.cases.find((x) => x.id === caseId);
-        const cm: CaseComment = { id: uid("cmt"), caseId, by: s.user?.name ?? "Demo user", text, at: now() };
-        let ns: StoreState = { ...s, comments: [cm, ...s.comments] };
-        ns = pushAudit(ns, "comment_added", `Comment on ${c?.caseRef ?? caseId}: ${text.slice(0, 120)}.`, c?.caseRef);
-        return ns;
-      }),
+      addComment: async (caseId, text) => {
+        if (state.live) {
+          try {
+            const r = await apiClient.addCaseComment(caseId, text);
+            setState((s) => ({
+              ...s,
+              comments: [{ id: r.id, caseId: r.case_id, by: r.author_name ?? s.user?.name ?? "User", text: r.body, at: r.created_at ?? now() }, ...s.comments],
+            }));
+            return { ok: true };
+          } catch (e) {
+            return { ok: false, error: e instanceof Error ? e.message : "Could not post the comment." };
+          }
+        }
+        setState((s) => {
+          const c = s.cases.find((x) => x.id === caseId);
+          const cm: CaseComment = { id: uid("cmt"), caseId, by: s.user?.name ?? "Demo user", text, at: now() };
+          let ns: StoreState = { ...s, comments: [cm, ...s.comments] };
+          ns = pushAudit(ns, "comment_added", `Comment on ${c?.caseRef ?? caseId}: ${text.slice(0, 120)}.`, c?.caseRef);
+          return ns;
+        });
+        return { ok: true };
+      },
       addEvaluation: (e) => setState((s) => {
         const ev: ExaminerEvaluation = { ...e, id: uid("eval"), submittedAt: now() };
         let ns: StoreState = { ...s, evaluations: [ev, ...s.evaluations] };
@@ -571,7 +661,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return pushAudit(ns, "escalation_settings_updated", `Escalation thresholds updated: ${JSON.stringify(patch)}.`);
       }),
       moveCaseStage: (caseId, targetStageId) => {
-        if (state.live) return { ok: false, error: "Stage transitions are not yet wired to the API in this build — the case was not moved." };
+        if (state.live) return { ok: false, error: "Use the Advance/Return controls — they call the live transition API." };
         const c = state.cases.find((x) => x.id === caseId);
         const cur = state.stages.find((x) => x.id === c?.currentStageId);
         const tgt = state.stages.find((x) => x.id === targetStageId);

@@ -23,9 +23,12 @@ export default function BasrPage() {
     : store.cases.filter((c) => c.caseRef.startsWith(store.tenantId === "gu-tenant-001" ? "TT-GU-" : "TT-DU-") && ["stage-08", "stage-09", "stage-10"].includes(c.currentStageId));
   const [decision, setDecision] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState<Record<string, string>>({});
+  const [conditions, setConditions] = useState<Record<string, string>>({});
+  const [confirm, setConfirm] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
 
-  const decide = (caseId: string) => {
+  const decide = async (caseId: string) => {
     if (!isBasr) {
       const c = store.cases.find((x) => x.id === caseId);
       store.deny("basr_decide", "Only the BASR Director records BASR decisions.", c?.caseRef);
@@ -34,7 +37,17 @@ export default function BasrPage() {
     }
     const d = decision[caseId];
     if (!d) { setMsg("Choose a decision first."); return; }
-    if (store.live) { setMsg("BASR decisions are not yet wired to the live API in this build — nothing was recorded."); return; }
+    if (!confirm[caseId]) { setMsg("Please tick the confirmation — BASR decisions are human-only and recorded with your name."); return; }
+    if (store.live) {
+      setBusy(caseId);
+      const r = await store.recordDecisionLive(caseId, d, remarks[caseId] ?? "", conditions[caseId] ?? "");
+      setBusy(null);
+      if (r.ok && r.decision) {
+        setMsg(`Decision recorded for ${r.decision.caseRef}: ${d.replace(/_/g, " ")} — reference ${r.decision.approvalRef}. The case stage, audit log and student/supervisor notifications were updated in the live database.`);
+        setConfirm({ ...confirm, [caseId]: false });
+      } else setMsg(r.error ?? "Could not record the decision.");
+      return;
+    }
     const rec = store.recordDecision(caseId, d, remarks[caseId] ?? "");
     if (rec) setMsg(`Decision recorded for ${rec.caseRef}: ${d.replace(/_/g, " ")} — reference ${rec.approvalRef}. The case stage, audit log and a notification were updated. There is no auto-approve path; every decision is human.`);
   };
@@ -74,8 +87,15 @@ export default function BasrPage() {
                     {DECISIONS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
                   </select>
                   <input className={inputCls} placeholder="Remarks (recorded with the decision)" value={remarks[c.id] ?? ""} onChange={(e) => setRemarks({ ...remarks, [c.id]: e.target.value })} />
-                  <Btn onClick={() => decide(c.id)}><Landmark className="h-4 w-4" /> Record decision</Btn>
+                  <Btn disabled={busy === c.id} onClick={() => void decide(c.id)}><Landmark className="h-4 w-4" /> {busy === c.id ? "Recording…" : "Record decision"}</Btn>
                 </div>
+                {decision[c.id] === "approved_with_conditions" ? (
+                  <textarea className={`${inputCls} mt-2`} rows={2} placeholder="Conditions (required for approved with conditions)" value={conditions[c.id] ?? ""} onChange={(e) => setConditions({ ...conditions, [c.id]: e.target.value })} />
+                ) : null}
+                <label className="mt-2 flex items-start gap-2 text-sm text-navy-900">
+                  <input type="checkbox" checked={Boolean(confirm[c.id])} onChange={(e) => setConfirm({ ...confirm, [c.id]: e.target.checked })} className="mt-0.5 accent-emerald-700" />
+                  <span>I confirm this is my human decision as BASR Director, recorded with a generated reference number.</span>
+                </label>
               </li>
             );
           })}
@@ -92,6 +112,7 @@ export default function BasrPage() {
               <Badge tone={d.decision === "approved" || d.decision === "approved_with_conditions" ? "green" : d.decision === "rejected" ? "red" : "amber"}>{d.approvalRef}</Badge>
               <span className="block text-xs text-muted">{d.date} · Meeting {d.meetingRef} · By {d.decisionMaker}</span>
               <span className="block text-xs text-slate-600">{d.remarks}</span>
+              {d.conditions ? <span className="block text-xs text-slate-600">Conditions: {d.conditions}</span> : null}
             </li>
           ))}
         </ul>

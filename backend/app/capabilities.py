@@ -28,6 +28,10 @@ from . import models
 from .auth import (
     CurrentUser, has_permission, resolve_student_id, resolve_supervisor_id,
 )
+from .services import workflow as wf
+from .services.transitions import (
+    BASR_STAGE_ORDERS, check_transition, stage_order_of,
+)
 
 # Workflow states in which a student may still submit material.
 SUBMITTABLE_STATUSES = {"not_started", "in_progress", "revision_requested"}
@@ -141,27 +145,40 @@ def compute_case_capabilities(db: Session, user: CurrentUser,
     else:
         actions.append(_action("submit_evaluation", False, "Only an assigned external examiner submits an evaluation."))
 
-    # record_basr_decision — BASR director / admin, only while the case
-    # is in a decidable workflow state.
-    if not has_permission(user, "basr:decide"):
+    # record_basr_decision — BASR Director (basr:decide) or University
+    # Admin (already permitted before this wiring; kept), only while
+    # the case sits in a BASR stage (8-10) submitted or under review.
+    stage_order = stage_order_of(case)
+    can_decide = has_permission(user, "basr:decide") or bool(
+        {"university_admin", "super_admin"} & set(user.roles))
+    if not can_decide:
         actions.append(_action("record_basr_decision", False, "Only the BASR Director records BASR decisions."))
-    elif case.current_status not in DECIDABLE_STATUSES:
+    elif stage_order not in BASR_STAGE_ORDERS or case.current_status not in DECIDABLE_STATUSES:
         actions.append(_action(
             "record_basr_decision", False,
-            f"Case is '{case.current_status}'; BASR decisions are recorded only while a case is submitted or under review.",
+            f"Case is at stage {stage_order} ('{case.current_status}'); BASR decisions are recorded only while a case is submitted or under review in BASR stages 8-10.",
         ))
     else:
         actions.append(_action("record_basr_decision", True))
 
-    # advance_stage — staff who manage cases, while the case is in progress.
-    if has_permission(user, "cases:manage"):
-        ok = case.current_status in ("in_progress", "not_started")
-        actions.append(_action(
-            "advance_stage", ok,
-            None if ok else f"Case is '{case.current_status}'; stage transitions require an in-progress case.",
-        ))
+    # advance_stage / return_stage — computed with the SAME enforcement
+    # function the transition endpoint uses (owner role + relationship
+    # + required documents + BASR gate), so reasons always match.
+    ok_adv, why_adv, _ = check_transition(
+        db, user, case, "advance", stage_order + 1, None, False)
+    actions.append(_action("advance_stage", ok_adv, None if ok_adv else why_adv))
+    if stage_order > 1:
+        ok_ret, why_ret, _ = check_transition(
+            db, user, case, "return", stage_order - 1,
+            "capability probe", False)
     else:
-        actions.append(_action("advance_stage", False, "Only case managers advance workflow stages."))
+        ok_ret, why_ret = False, "This case is at the first stage; there is nowhere to return to."
+    actions.append(_action("return_stage", ok_ret, None if ok_ret else why_ret))
+
+    # add_comment — anyone who may view the case may comment on it.
+    actions.append(_action(
+        "add_comment", can_view,
+        None if can_view else "You do not have access to this case."))
 
     allowed = [a["action"] for a in actions if a["allowed"]]
     blocked = [{"action": a["action"], "reason": a["reason"]}
@@ -170,6 +187,8 @@ def compute_case_capabilities(db: Session, user: CurrentUser,
         "case_id": case.id,
         "case_ref": case.case_ref,
         "current_status": case.current_status,
+        "current_stage_order": stage_order_of(case),
+        "current_stage_name": wf.get_stage(stage_order_of(case)).name,
         "allowedActions": allowed,
         "blockedActions": blocked,
         "actions": actions,

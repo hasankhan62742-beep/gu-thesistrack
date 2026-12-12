@@ -168,7 +168,7 @@ export default function DocsPage() {
             <div>
               <h3 className="font-semibold text-[#8A6D1B]">Partial</h3>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
-                <li>Some sections (BASR decision recording, viva scheduling, examiner evaluation, submissions) are not yet wired to the API and show honest empty states in the pilot.</li>
+                <li>BASR decision recording, stage transitions, case comments and notification mark-read are wired to the live API. Viva scheduling, examiner evaluation and submissions are not yet wired and show honest empty states in the pilot.</li>
                 <li>Document upload endpoint is built with server-side verification; private storage bucket configuration is pending.</li>
                 <li>Monthly trend analytics wait for real case history — never estimated.</li>
                 <li>Supervisor/scholar directories are not yet exposed by the API; those sections show honest empty states.</li>
@@ -187,7 +187,7 @@ export default function DocsPage() {
               <h3 className="font-semibold text-navy-900">Exact next actions</h3>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-700">
                 <li>Present the pilot to BASR / ORIC and agree the pilot department.</li>
-                <li>Wire BASR decision recording, viva scheduling and submissions to the API.</li>
+                <li>Wire viva scheduling, examiner evaluation and submissions to the API.</li>
                 <li>Configure private document storage; then Meta WhatsApp verification if the university adopts the system.</li>
               </ol>
             </div>

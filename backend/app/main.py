@@ -44,9 +44,28 @@ app = FastAPI(
 # capped at 5 attempts/minute per client IP. The handler below turns a
 # limit breach into a 429 instead of an unhandled 500.
 app.state.limiter = auth_limiter
+
+
+@app.exception_handler(Exception)
+async def _migration_pending_handler(request: Request, exc: Exception):
+    """Honest 503 when a code deploy lands before its DB migration.
+
+    Postgres undefined-column/table (42703/42P01) means a migration in
+    db/migrations has not been applied yet. Say so plainly instead of
+    a generic 500 — login and unaffected endpoints keep working.
+    Everything else falls through to the generic no-leak handler."""
+    pgcode = getattr(getattr(exc, "orig", None), "pgcode", None)
+    if pgcode in ("42703", "42P01"):
+        return JSONResponse(status_code=503, content={"detail": (
+            "A database migration has not been applied yet, so this "
+            "feature is temporarily unavailable. Please ask the "
+            "administrator to run the latest migration in "
+            "db/migrations (see docs/DEPLOYMENT.md).")})
+    return await generic_exception_handler(request, exc)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-# Layer 1 perimeter: never leak stack traces / internals on unhandled errors.
-app.add_exception_handler(Exception, generic_exception_handler)
+# Layer 1 perimeter: never leak stack traces / internals on unhandled
+# errors (handled by _migration_pending_handler above, which delegates
+# to generic_exception_handler).
 
 
 @app.exception_handler(RequestValidationError)

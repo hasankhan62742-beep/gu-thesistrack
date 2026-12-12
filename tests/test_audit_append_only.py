@@ -96,6 +96,12 @@ def test_existing_audit_writes_still_work(api):
     db.flush()
     db.add(models.BasrAgendaItem(id="ag-1", tenant_id="t-gu", meeting_id="m-1",
                                  case_id="case-1", agenda_no=1, item_type="synopsis"))
+    # Case must sit in a BASR stage submitted/under review for a
+    # decision to be recordable (workflow wiring, 12 Dec 2026).
+    case = db.query(models.ResearchCase).filter(
+        models.ResearchCase.id == "case-1").first()
+    case.current_stage_order = 9
+    case.current_status = "under_review"
     db.commit()
     # BASR decision endpoint writes an AuditLog row directly.
     r = client.post("/api/v1/basr/decisions", json={

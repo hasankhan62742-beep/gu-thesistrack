@@ -23,6 +23,7 @@ export default function BasrDecisionsPage() {
               </div>
               <p className="mt-1 text-xs text-muted">{d.date} · Meeting {d.meetingRef} · By {d.decisionMaker}</p>
               <p className="mt-1 text-sm text-muted">{d.remarks}</p>
+              {d.conditions ? <p className="mt-1 text-sm text-muted">Conditions: {d.conditions}</p> : null}
               <Link href={`/cases/${d.caseId}`} className="mt-1 inline-block text-sm font-medium text-emerald-700 hover:underline">Open case</Link>
             </li>
           ))}

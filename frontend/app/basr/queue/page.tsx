@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, can, stageOf } from "@/lib/store";
@@ -29,6 +29,8 @@ export default function BasrQueuePage() {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [decision, setDecision] = useState("");
   const [remarks, setRemarks] = useState("");
+  const [conditions, setConditions] = useState("");
+  const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -40,7 +42,9 @@ export default function BasrQueuePage() {
     if (view === "synopsis") list = list.filter((c) => c.currentStageId === "stage-08");
     if (dept !== "all") list = list.filter((c) => c.departmentId === dept);
     if (q) list = list.filter((c) => (c.title + c.caseRef + c.studentName + c.registrationNo + c.supervisorName).toLowerCase().includes(q.toLowerCase()));
-    const pending = (c: (typeof list)[number]) => (stageOf(store, c.currentStageId)?.slaDays ?? 0) - 3;
+    const pending = (c: (typeof list)[number]) => c.stageEnteredAt
+      ? Math.max(0, Math.floor((Date.now() - new Date(c.stageEnteredAt).getTime()) / 86400000))
+      : Math.max(0, (stageOf(store, c.currentStageId)?.slaDays ?? 0) - 3);
     return [...list].sort((a, b) =>
       sort === "pending-desc" ? pending(b) - pending(a) : sort === "pending-asc" ? pending(a) - pending(b) :
       sort === "title" ? a.title.localeCompare(b.title) : (stageOf(store, a.currentStageId)?.order ?? 0) - (stageOf(store, b.currentStageId)?.order ?? 0));
@@ -53,13 +57,27 @@ export default function BasrQueuePage() {
   const reviewDocs = reviewCase ? store.documents.filter((d) => d.caseId === reviewCase.id) : [];
   const reviewSubs = reviewCase ? store.submissions.filter((s) => s.caseId === reviewCase.id) : [];
 
-  const submitDecision = () => {
+  // Persisted comments for the case under review (live mode).
+  useEffect(() => {
+    if (reviewId && store.live) void store.loadCaseComments(reviewId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewId]);
+
+  const submitDecision = async () => {
     if (!reviewCase || !decision) return;
     if (!isBasr) { store.deny("basr_decide", "Only the BASR Director records BASR decisions.", reviewCase.caseRef); setMsg("Permission denied: only the BASR Director can record decisions."); return; }
     if (!confirm) { setMsg("Please confirm the decision with the checkbox — BASR decisions are human-only and recorded with your name."); return; }
-    const rec = store.recordDecision(reviewCase.id, decision, remarks);
-    if (rec) setMsg(`Decision recorded for ${rec.caseRef}: ${decision.replace(/_/g, " ")} — reference ${rec.approvalRef}.`);
-    setReviewId(null); setDecision(""); setRemarks(""); setConfirm(false);
+    if (store.live) {
+      setBusy(true);
+      const r = await store.recordDecisionLive(reviewCase.id, decision, remarks, conditions);
+      setBusy(false);
+      if (!r.ok) { setMsg(r.error ?? "Could not record the decision."); return; }
+      setMsg(`Decision recorded for ${r.decision?.caseRef}: ${decision.replace(/_/g, " ")} — reference ${r.decision?.approvalRef}. The queue has been refreshed from the live database.`);
+    } else {
+      const rec = store.recordDecision(reviewCase.id, decision, remarks);
+      if (rec) setMsg(`Decision recorded for ${rec.caseRef}: ${decision.replace(/_/g, " ")} — reference ${rec.approvalRef}.`);
+    }
+    setReviewId(null); setDecision(""); setRemarks(""); setConditions(""); setConfirm(false);
   };
 
   return (
@@ -114,14 +132,16 @@ export default function BasrQueuePage() {
             <tbody>
               {shown.map((c) => {
                 const st = stageOf(store, c.currentStageId);
-                const pending = Math.max(0, (st?.slaDays ?? 0) - 3);
+                const pending = c.stageEnteredAt
+                  ? Math.max(0, Math.floor((Date.now() - new Date(c.stageEnteredAt).getTime()) / 86400000))
+                  : Math.max(0, (st?.slaDays ?? 0) - 3);
                 const priority = pending > 14 ? "High" : pending > 7 ? "Medium" : "Low";
                 return (
                   <tr key={c.id} className="border-b border-line last:border-0 hover:bg-paper">
                     <td className="px-5 py-3"><span className="font-medium text-navy-900">{c.studentName}</span><span className="tnum block text-xs text-muted">{c.registrationNo}</span></td>
-                    <td className="px-5 py-3">{DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? c.researchArea}</td>
+                    <td className="px-5 py-3">{c.departmentName ?? DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? c.researchArea}</td>
                     <td className="px-5 py-3"><span className="font-medium text-navy-900">{c.title}</span><span className="block text-xs text-muted">{c.supervisorName}</span></td>
-                    <td className="tnum px-5 py-3">2026-11-19</td>
+                    <td className="tnum px-5 py-3">{c.stageEnteredAt ? c.stageEnteredAt.slice(0, 10) : "—"}</td>
                     <td className="px-5 py-3"><Badge tone="indigo">Stage {st?.order}: {st?.name}</Badge></td>
                     <td className="tnum px-5 py-3 font-semibold text-navy-900">{pending} days</td>
                     <td className="px-5 py-3">BASR decision</td>
@@ -181,7 +201,7 @@ export default function BasrQueuePage() {
             </div>
             <div>
               <p className="font-semibold text-navy-900">Decision panel</p>
-              <p className="mt-1 text-sm text-muted">Human decision only. In this pilot, recording a decision here is not yet connected to the live API — nothing is recorded until that connection is made.</p>
+              <p className="mt-1 text-sm text-muted">Human decision only. {store.live ? "Recording writes to the live database, moves the case per the outcome, and notifies the student and supervisor in-app." : "Demo mode records locally only."}</p>
               <div className="mt-3 space-y-3">
                 <Field label="Decision">
                   <select className={inputCls} value={decision} onChange={(e) => setDecision(e.target.value)}>
@@ -190,11 +210,14 @@ export default function BasrQueuePage() {
                   </select>
                 </Field>
                 <Field label="Remarks"><textarea className={inputCls} rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Remarks recorded with the decision…" /></Field>
+                {decision === "approved_with_conditions" ? (
+                  <Field label="Conditions (required)"><textarea className={inputCls} rows={3} value={conditions} onChange={(e) => setConditions(e.target.value)} placeholder="Conditions the scholar must meet…" /></Field>
+                ) : null}
                 <label className="flex items-start gap-2 rounded-lg border border-line bg-paper px-4 py-3 text-sm text-navy-900">
                   <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5 accent-emerald-700" />
                   <span>I confirm this decision is mine, made as BASR Director, and I understand it will be recorded with a generated reference number.</span>
                 </label>
-                <Btn onClick={submitDecision}><Gavel className="h-4 w-4" /> Record decision</Btn>
+                <Btn disabled={busy} onClick={() => void submitDecision()}><Gavel className="h-4 w-4" /> {busy ? "Recording…" : "Record decision"}</Btn>
                 <p className="flex items-center gap-1.5 text-xs text-muted"><Save className="h-3.5 w-3.5" /> Reference numbers are generated in sequence when a decision is recorded.</p>
               </div>
             </div>

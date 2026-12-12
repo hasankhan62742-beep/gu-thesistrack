@@ -11,7 +11,7 @@ export interface Program { id: string; departmentId: string; name: string; degre
 export interface Student { id: string; userId: string; name: string; email: string; registrationNo: string; programId: string; sessionId: string; departmentId: string; status: string; }
 export interface Supervisor { id: string; userId: string; name: string; email: string; departmentId: string; designation: string; maxStudents: number; }
 export interface WorkflowStage { id: string; name: string; order: number; slaDays: number; ownerRole: string; escalationRole: string; mandatoryApproval: boolean; }
-export interface ResearchCase { id: string; caseRef: string; studentId: string; studentName: string; registrationNo: string; supervisorId: string; supervisorName: string; title: string; researchArea: string; currentStageId: string; status: string; progressPercent: number; departmentId: string; programId: string; }
+export interface ResearchCase { id: string; caseRef: string; studentId: string; studentName: string; registrationNo: string; supervisorId: string; supervisorName: string; title: string; researchArea: string; currentStageId: string; status: string; progressPercent: number; departmentId: string; programId: string; departmentName?: string; stageEnteredAt?: string | null; basrRef?: string | null; }
 export interface ComplianceRule { id: string; code: string; description: string; effectiveFrom: string; version: number; isActive: boolean; isApproved: boolean; approvedBy: string; sourceRef: string; }
 export interface SeedNotification { id: string; userId: string; caseId: string; eventType: string; channel: string; title: string; body: string; status: string; }
 

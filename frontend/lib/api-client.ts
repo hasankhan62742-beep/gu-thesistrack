@@ -98,7 +98,10 @@ export class ApiError extends Error {
     this.detail = detail;
   }
 }
-export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_status: string; progress_percent: number; is_demo: boolean; }
+export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_stage_order: number; current_stage_name: string | null; stage_entered_at: string | null; current_status: string; progress_percent: number; is_demo: boolean; supervisor_id: string | null; research_area: string | null; student_name: string | null; registration_no: string | null; supervisor_name: string | null; department_id: string | null; department_name: string | null; basr_ref: string | null; }
+export interface CaseTransitionOut { case: CaseOut; from_stage_order: number; to_stage_order: number; action: string; message: string; }
+export interface CaseCommentOut { id: string; case_id: string; author_id: string; author_name: string | null; author_role: string | null; body: string; created_at: string | null; }
+export interface BasrDecisionOut { id: string; case_id: string; case_ref: string | null; meeting_id: string | null; meeting_ref: string | null; agenda_item_id: string | null; decision_type: string; decision_date: string; approval_ref: string | null; decision_maker: string; remarks: string | null; conditions: string | null; current_stage_order: number | null; current_status: string | null; }
 export interface StageOut { order: number; name: string; sla_days: number; owner_role: string; escalation_role: string; required_documents: string[]; }
 export interface ComplianceResult { rule_id: string; rule_description: string; result: "pass" | "warning" | "fail" | "not_applicable" | "not_configured"; evidence: string; explanation: string; recommendation: string; rule_version: number; }
 export interface ComplianceReport { results: ComplianceResult[]; score_percent: number; passed: number; failed: number; warnings: number; not_configured: number; score_note: string; }
@@ -111,9 +114,9 @@ export interface NotificationRow { id: string; user_id: string; case_id: string 
 export interface DocumentOut { id: string; case_id: string; category: string; file_name: string; mime_type: string; file_size_bytes: number; status: string; version: number; uploaded_by: string; uploaded_at: string; }
 export interface UploadSessionOut { id: string; case_id: string; category: string; file_name: string; declared_size_bytes: number; declared_sha256: string; declared_mime_type: string; status: string; received_size_bytes: number | null; received_sha256: string | null; received_mime_type: string | null; verification_errors: string | null; document_id: string | null; expires_at: string; created_at: string; }
 export interface CapabilityAction { action: string; allowed: boolean; reason: string | null; }
-export interface CaseCapabilities { case_id: string; case_ref: string; current_status: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
+export interface CaseCapabilities { case_id: string; case_ref: string; current_status: string; current_stage_order: number; current_stage_name: string | null; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
 export interface BasrDecisionCapabilities { decision_id: string; case_id: string; decision_type: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
-export interface BasrQueueItem { case_ref: string; title: string; status: string; }
+export interface BasrQueueItem { id: string; case_ref: string; title: string; status: string; current_stage_order: number; current_stage_name: string; student_name: string | null; registration_no: string | null; supervisor_name: string | null; department_name: string | null; stage_entered_at: string | null; days_pending: number; previous_decisions: number; }
 
 /** Read claims from a JWT without verifying it (verification is the
  *  backend's job on every request). Used only to pick the role label and
@@ -291,6 +294,37 @@ export const api = {
   getCase(id: string): Promise<CaseOut> { return request<CaseOut>(`/research-cases/${id}`); },
   listStages(): Promise<StageOut[]> { return request<StageOut[]>("/workflows/default/stages"); },
   listBasrQueue(): Promise<BasrQueueItem[]> { return request<BasrQueueItem[]>("/basr/queue"); },
+  /** Advance one stage / return to an earlier stage (server-enforced:
+   *  owner role + relationship + required documents + BASR gate). */
+  transitionCase(caseId: string, action: "advance" | "return", targetStageOrder?: number, reason?: string, override = false): Promise<CaseTransitionOut> {
+    return request<CaseTransitionOut>(`/research-cases/${caseId}/transition`, {
+      method: "POST",
+      body: JSON.stringify({ action, target_stage_order: targetStageOrder ?? null, reason: reason ?? null, override }),
+    });
+  },
+  listCaseComments(caseId: string): Promise<CaseCommentOut[]> {
+    return request<CaseCommentOut[]>(`/research-cases/${caseId}/comments`);
+  },
+  addCaseComment(caseId: string, body: string): Promise<CaseCommentOut> {
+    return request<CaseCommentOut>(`/research-cases/${caseId}/comments`, {
+      method: "POST", body: JSON.stringify({ body }),
+    });
+  },
+  /** Record a human BASR decision. Reference number is generated by
+   *  the server; decision_maker comes from the JWT. */
+  recordBasrDecision(caseId: string, decisionType: string, remarks?: string, conditions?: string): Promise<BasrDecisionOut> {
+    return request<BasrDecisionOut>("/basr/decisions", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, decision_type: decisionType, remarks: remarks || null, conditions: conditions || null }),
+    });
+  },
+  listBasrDecisions(): Promise<BasrDecisionOut[]> { return request<BasrDecisionOut[]>("/basr/decisions"); },
+  markNotificationRead(id: string): Promise<{ id: string; read_at: string }> {
+    return request(`/notifications/${id}/read`, { method: "POST" });
+  },
+  markAllNotificationsRead(): Promise<{ updated: number; read_at: string }> {
+    return request("/notifications/read-all", { method: "POST" });
+  },
   listNotifications(): Promise<NotificationRow[]> { return request<NotificationRow[]>("/notifications"); },
   listProgressReports(caseId?: string): Promise<ProgressReportOut[]> {
     return request<ProgressReportOut[]>(caseId ? `/progress-reports?case_id=${caseId}` : "/progress-reports");
@@ -402,7 +436,13 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "integrity", method: "POST", path: "/api/v1/integrity/analyze", description: "Parse bibliography, flag duplicates / missing fields / uncited entries." },
   { group: "integrity", method: "POST", path: "/api/v1/integrity/similarity-reports", description: "Record an uploaded similarity report (provider, %, reviewer, decision)." },
   { group: "basr", method: "GET", path: "/api/v1/basr/queue", description: "BASR decision queue with days-pending." },
-  { group: "basr", method: "POST", path: "/api/v1/basr/decisions", description: "Record a human BASR decision (no auto-approve path)." },
+  { group: "basr", method: "POST", path: "/api/v1/basr/decisions", description: "Record a human BASR decision (no auto-approve path). Reference generated server-side; case moves per outcome." },
+  { group: "basr", method: "GET", path: "/api/v1/basr/decisions", description: "BASR decisions on record (role- and case-scoped)." },
+  { group: "research-cases", method: "POST", path: "/api/v1/research-cases/{case_id}/transition", description: "Advance one stage or return with a reason. Owner role + relationship + required documents enforced; BASR gate needs a recorded decision." },
+  { group: "research-cases", method: "GET", path: "/api/v1/research-cases/{case_id}/comments", description: "Case comments (case-access scoped)." },
+  { group: "research-cases", method: "POST", path: "/api/v1/research-cases/{case_id}/comments", description: "Add a case comment; author from JWT, audit-logged." },
+  { group: "notifications", method: "POST", path: "/api/v1/notifications/{id}/read", description: "Mark one of your notifications read (persisted)." },
+  { group: "notifications", method: "POST", path: "/api/v1/notifications/read-all", description: "Mark all your notifications read." },
   { group: "basr", method: "GET", path: "/api/v1/basr/meetings", description: "List BASR meetings." },
   { group: "examiners", method: "POST", path: "/api/v1/examiners/nominations", description: "Nominate an external examiner." },
   { group: "examiners", method: "GET", path: "/api/v1/examiners/nominations", description: "List examiner nominations." },

@@ -238,9 +238,65 @@ class CaseOut(BaseModel):
     student_id: str
     title: str
     current_stage_id: str | None = None
+    # Stored workflow position (migration 0009) — source of truth for
+    # the Research Journey; progress_percent is derived from it.
+    current_stage_order: int = 1
+    current_stage_name: str | None = None
+    stage_entered_at: datetime | None = None
     current_status: str
     progress_percent: int
     is_demo: bool = False
+    supervisor_id: str | None = None
+    research_area: str | None = None
+    student_name: str | None = None
+    registration_no: str | None = None
+    supervisor_name: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    basr_ref: str | None = None
+
+
+class CaseTransitionRequest(BaseModel):
+    """Advance one stage, or return to an earlier stage with a reason.
+    Override is admin-only and always needs a reason (audited)."""
+    action: Literal["advance", "return"]
+    target_stage_order: int | None = Field(default=None, ge=1, le=28)
+    reason: str | None = Field(default=None, max_length=2000)
+    override: bool = False
+
+
+class CaseTransitionOut(BaseModel):
+    case: CaseOut
+    from_stage_order: int
+    to_stage_order: int
+    action: str
+    message: str
+
+
+class CaseStageHistoryOut(BaseModel):
+    id: str
+    case_id: str
+    from_stage_order: int | None = None
+    to_stage_order: int
+    action: str
+    actor_email: str | None = None
+    reason: str | None = None
+    is_override: bool = False
+    created_at: datetime | None = None
+
+
+class CaseCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class CaseCommentOut(BaseModel):
+    id: str
+    case_id: str
+    author_id: str
+    author_name: str | None = None
+    author_role: str | None = None
+    body: str
+    created_at: datetime | None = None
 
 
 class WorkflowTransitionRequest(BaseModel):
@@ -261,14 +317,52 @@ class StageOut(BaseModel):
 
 # --- BASR -------------------------------------------------------------------
 class BasrDecisionCreate(BaseModel):
-    agenda_item_id: str
+    """Human BASR decision. Meeting/agenda are optional references
+    (validated in-tenant when supplied); the reference number is
+    generated server-side in GU-BASR style and decision_maker always
+    comes from the JWT — caller-supplied values are ignored."""
     case_id: str
-    meeting_id: str
     decision_type: Literal["approved", "approved_with_conditions", "revision_required", "deferred", "rejected"]
+    remarks: str | None = Field(default=None, max_length=5000)
+    conditions: str | None = Field(default=None, max_length=5000)
+    meeting_id: str | None = None
+    agenda_item_id: str | None = None
+    decision_date: date | None = None
+    approval_ref: str | None = None  # ignored: server-generated
+    decision_maker: str | None = None  # ignored: from JWT
+
+
+class BasrDecisionOut(BaseModel):
+    id: str
+    case_id: str
+    case_ref: str | None = None
+    meeting_id: str | None = None
+    meeting_ref: str | None = None
+    agenda_item_id: str | None = None
+    decision_type: str
     decision_date: date
     approval_ref: str | None = None
     decision_maker: str
     remarks: str | None = None
+    conditions: str | None = None
+    current_stage_order: int | None = None
+    current_status: str | None = None
+
+
+class BasrQueueItemOut(BaseModel):
+    id: str
+    case_ref: str
+    title: str
+    status: str
+    current_stage_order: int
+    current_stage_name: str
+    student_name: str | None = None
+    registration_no: str | None = None
+    supervisor_name: str | None = None
+    department_name: str | None = None
+    stage_entered_at: datetime | None = None
+    days_pending: int = 0
+    previous_decisions: int = 0
 
 
 # --- compliance / integrity -------------------------------------------------
@@ -458,6 +552,8 @@ class CaseCapabilitiesOut(BaseModel):
     case_id: str
     case_ref: str
     current_status: str
+    current_stage_order: int = 1
+    current_stage_name: str | None = None
     allowedActions: list[str]
     blockedActions: list[BlockedAction]
     actions: list[CapabilityAction]

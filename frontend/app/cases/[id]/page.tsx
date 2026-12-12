@@ -17,6 +17,10 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   const store = useStore();
   const [tab, setTab] = useState<Tab>("Overview");
   const [comment, setComment] = useState("");
+  const [commentError, setCommentError] = useState("");
+  const [returnReason, setReturnReason] = useState("");
+  const [returnTarget, setReturnTarget] = useState<number | null>(null);
+  const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState("");
   const [moveMsg, setMoveMsg] = useState("");
   // Per-record capabilities (borrow #4): in live mode the API tells this
@@ -32,6 +36,11 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
       .then((c) => { if (!cancelled) setCaps(c); })
       .catch((e) => { if (!cancelled) setCapsError(e instanceof Error ? e.message : "Could not load capabilities."); });
     return () => { cancelled = true; };
+  }, [id]);
+  // Persisted case comments (live mode).
+  useEffect(() => {
+    if (isLiveBackend) void store.loadCaseComments(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   const c = store.cases.find((x) => x.id === id);
   const visible = visibleCases(store).some((x) => x.id === id);
@@ -64,12 +73,37 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   const meetings = store.meetings.filter((m) => m.caseId === c.id);
   const student = undefined as { email?: string; status?: string } | undefined; // scholar profile fields come from the API profile, not seed data
 
-  const advance = () => {
+  const advanceBlocked = caps?.blockedActions.find((b) => b.action === "advance_stage")?.reason ?? null;
+  const returnBlocked = caps?.blockedActions.find((b) => b.action === "return_stage")?.reason ?? null;
+  const advance = async () => {
     setMoveError(""); setMoveMsg("");
     if (!nextStage) return;
+    if (store.live) {
+      setMoving(true);
+      const r = await store.moveCaseStageLive(c.id, "advance", nextStage.order);
+      setMoving(false);
+      if (r.ok) { setMoveMsg(r.message ?? `Moved to stage ${nextStage.order} — ${nextStage.name}.`); void apiClient.getCaseCapabilities(id).then(setCaps).catch(() => {}); }
+      else setMoveError(r.error ?? "Transition failed.");
+      return;
+    }
     const r = store.moveCaseStage(c.id, nextStage.id);
     if (r.ok) setMoveMsg(`Moved to stage ${nextStage.order} — ${nextStage.name}.`);
     else setMoveError(r.error ?? "Transition failed.");
+  };
+  const returnCase = async () => {
+    setMoveError(""); setMoveMsg("");
+    const target = returnTarget ?? curOrder - 1;
+    if (target < 1) { setMoveError("This case is at the first stage; there is nowhere to return to."); return; }
+    if (!returnReason.trim()) { setMoveError("A return requires a reason, recorded in the case history."); return; }
+    if (store.live) {
+      setMoving(true);
+      const r = await store.moveCaseStageLive(c.id, "return", target, returnReason.trim());
+      setMoving(false);
+      if (r.ok) { setMoveMsg(r.message ?? `Returned to stage ${target}.`); setReturnReason(""); void apiClient.getCaseCapabilities(id).then(setCaps).catch(() => {}); }
+      else setMoveError(r.error ?? "Return failed.");
+      return;
+    }
+    setMoveError("Returns are recorded through the live API; demo mode moves forward only.");
   };
 
   return (
@@ -119,10 +153,28 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               <h2 className="text-[20px] font-semibold text-navy-900">Advance the case</h2>
               {nextStage ? (
                 <div className="mt-2">
-                  <Btn onClick={advance}>Advance to stage {nextStage.order} — {nextStage.name} <ArrowRight className="h-4 w-4" /></Btn>
-                  <p className="mt-2 text-xs text-muted">Transitions are validated: forward by exactly one stage, no skips, no moving backwards.</p>
+                  <Btn disabled={moving || (store.live && Boolean(advanceBlocked))} title={store.live && advanceBlocked ? advanceBlocked : undefined} onClick={() => void advance()}>
+                    {moving ? "Moving…" : <>Advance to stage {nextStage.order} — {nextStage.name} <ArrowRight className="h-4 w-4" /></>}
+                  </Btn>
+                  {store.live && advanceBlocked ? <p className="mt-2 text-xs text-[#A34E08]">{advanceBlocked}</p> : null}
+                  <p className="mt-2 text-xs text-muted">Transitions are validated by the server: forward by exactly one stage, stage-owner role only, required documents checked, and the BASR gate (stage 10) is crossed only by a recorded BASR decision.</p>
                 </div>
               ) : <p className="text-sm text-muted">This case is at the final stage.</p>}
+              {curOrder > 1 ? (
+                <div className="mt-4 border-t border-line pt-4">
+                  <p className="text-sm font-medium text-navy-900">Return the case</p>
+                  <div className="mt-2 grid gap-2 md:grid-cols-[220px_1fr_auto]">
+                    <select className={inputCls} value={returnTarget ?? curOrder - 1} onChange={(e) => setReturnTarget(Number(e.target.value))}>
+                      {store.stages.filter((x) => x.order < curOrder).map((x) => (
+                        <option key={x.id} value={x.order}>Stage {x.order} — {x.name}</option>
+                      ))}
+                    </select>
+                    <input className={inputCls} placeholder="Reason for return (recorded in history)" value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+                    <Btn variant="secondary" disabled={moving || (store.live && Boolean(returnBlocked))} title={store.live && returnBlocked ? returnBlocked : undefined} onClick={() => void returnCase()}>Return case</Btn>
+                  </div>
+                  {store.live && returnBlocked ? <p className="mt-2 text-xs text-[#A34E08]">{returnBlocked}</p> : null}
+                </div>
+              ) : null}
               {moveError ? <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"><AlertTriangle className="h-4 w-4" />{moveError}</p> : null}
               {moveMsg ? <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{moveMsg}</p> : null}
               <p className="mt-4 text-xs text-muted">Note: BASR decisions are recorded only in the BASR workspace by the BASR Director role — never from this page.</p>
@@ -236,6 +288,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
                   <span className="font-medium text-navy-900">{d.decision.replace(/_/g, " ")}</span> <Badge tone={d.decision === "approved" || d.decision === "approved_with_conditions" ? "green" : d.decision === "rejected" ? "red" : "amber"}>{d.approvalRef}</Badge>
                   <span className="block text-xs text-muted">{d.date} · Meeting {d.meetingRef} · By {d.decisionMaker}</span>
                   <span className="block text-muted">{d.remarks}</span>
+                  {d.conditions ? <span className="block text-muted">Conditions: {d.conditions}</span> : null}
                 </li>
               ))}
               {decisions.length === 0 ? <li className="py-3 text-sm text-muted">No BASR decision recorded for this case yet.</li> : null}
@@ -336,10 +389,19 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               ))}
               {comments.length === 0 ? <li className="text-sm text-muted">No comments yet.</li> : null}
             </ul>
-            <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (comment.trim()) { store.addComment(c.id, comment.trim()); setComment(""); } }}>
+            <form className="mt-4 flex gap-2" onSubmit={(e) => {
+              e.preventDefault();
+              if (!comment.trim()) return;
+              setCommentError("");
+              void store.addComment(c.id, comment.trim()).then((r) => {
+                if (r.ok) setComment("");
+                else setCommentError(r.error ?? "Could not post the comment.");
+              });
+            }}>
               <input className={inputCls} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment…" />
               <Btn type="submit">Post</Btn>
             </form>
+            {commentError ? <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{commentError}</p> : null}
           </Card>
         ) : null}
       </div>

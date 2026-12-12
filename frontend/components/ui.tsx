@@ -15,9 +15,9 @@ export function CardHeader({ title, sub, action }: { title: string; sub?: string
     </div>
   );
 }
-export function Btn({ children, onClick, variant = "primary", type = "button", disabled, className = "" }: {
+export function Btn({ children, onClick, variant = "primary", type = "button", disabled, className = "", title }: {
   children: React.ReactNode; onClick?: () => void; variant?: "primary" | "secondary" | "ghost" | "danger" | "gold";
-  type?: "button" | "submit"; disabled?: boolean; className?: string;
+  type?: "button" | "submit"; disabled?: boolean; className?: string; title?: string;
 }) {
   const styles = {
     primary: "bg-emerald-700 text-white hover:bg-emerald-800",
@@ -27,7 +27,7 @@ export function Btn({ children, onClick, variant = "primary", type = "button", d
     gold: "bg-gold text-navy-950 hover:bg-gold-light",
   }[variant];
   return (
-    <button type={type} onClick={onClick} disabled={disabled}
+    <button type={type} onClick={onClick} disabled={disabled} title={title}
       className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${styles} ${className}`}>
       {children}
     </button>
