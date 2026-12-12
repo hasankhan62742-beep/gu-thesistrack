@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from ..auth import (
     CurrentUser, assert_case_access, assert_same_tenant, get_current_user,
-    require_permission, resolve_student_id,
+    has_permission, require_permission, resolve_student_id,
+    resolve_supervisor_id,
 )
 from ..capabilities import compute_case_capabilities
 from ..database import get_db
@@ -19,15 +20,37 @@ def list_cases(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=1
                db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
     q = db.query(models.ResearchCase).filter(models.ResearchCase.tenant_id == user.tenant_id,
                                              models.ResearchCase.deleted_at.is_(None))
-    if "student" in user.roles:
-        # Resolve from the DB when the token carries no student_id (older
-        # tokens): filtering on a raw None would become `student_id IS
-        # NULL` and could surface cases with no student attached. Fail
-        # closed — an unresolvable student sees nothing.
-        sid = user.student_id or resolve_student_id(db, user)
-        if not sid:
+    if not (has_permission(user, "cases:read")
+            or has_permission(user, "cases:read_exam_stage")):
+        # Default-deny scoping (audit H1): only own/assigned cases.
+        allowed_ids: set[str] = set()
+        if "student" in user.roles:
+            sid = user.student_id or resolve_student_id(db, user)
+            if sid:
+                allowed_ids |= {r.id for r in db.query(models.ResearchCase.id).filter(
+                    models.ResearchCase.tenant_id == user.tenant_id,
+                    models.ResearchCase.student_id == sid).all()}
+        if "supervisor" in user.roles:
+            sup_id = resolve_supervisor_id(db, user)
+            if sup_id:
+                allowed_ids |= {r.id for r in db.query(models.ResearchCase.id).filter(
+                    models.ResearchCase.tenant_id == user.tenant_id,
+                    models.ResearchCase.supervisor_id == sup_id).all()}
+        if "co_supervisor" in user.roles:
+            row = db.query(models.CoSupervisor).filter(
+                models.CoSupervisor.user_id == user.id,
+                models.CoSupervisor.tenant_id == user.tenant_id).first()
+            if row:
+                allowed_ids |= {r.id for r in db.query(models.ResearchCase.id).filter(
+                    models.ResearchCase.tenant_id == user.tenant_id,
+                    models.ResearchCase.co_supervisor_id == row.id).all()}
+        if "external_examiner" in user.roles:
+            allowed_ids |= {r.case_id for r in db.query(models.ExaminerAssignment).filter(
+                models.ExaminerAssignment.examiner_user_id == user.id,
+                models.ExaminerAssignment.status == "assigned").all()}
+        if not allowed_ids:
             return []
-        q = q.filter(models.ResearchCase.student_id == sid)
+        q = q.filter(models.ResearchCase.id.in_(allowed_ids))
     if status:
         q = q.filter(models.ResearchCase.current_status == status)
     rows = q.offset((page - 1) * page_size).limit(page_size).all()
@@ -40,7 +63,7 @@ def get_case(case_id: str, db: Session = Depends(get_db), user: CurrentUser = De
     case = db.query(models.ResearchCase).filter(models.ResearchCase.id == case_id).first()
     if not case:
         raise HTTPException(404, "Case not found")
-    assert_case_access(user, case)
+    assert_case_access(user, case, db)
     return schemas.CaseOut(id=case.id, case_ref=case.case_ref, student_id=case.student_id, title=case.title,
                            current_stage_id=case.current_stage_id, current_status=case.current_status,
                            progress_percent=case.progress_percent, is_demo=case.is_demo)
@@ -62,12 +85,24 @@ def get_case_capabilities(case_id: str, db: Session = Depends(get_db),
     case = db.query(models.ResearchCase).filter(models.ResearchCase.id == case_id).first()
     if not case:
         raise HTTPException(404, "Case not found")
-    assert_same_tenant(user, case.tenant_id)
+    assert_case_access(user, case, db)
     return compute_case_capabilities(db, user, case)
 
 @router.post("", response_model=schemas.CaseOut, status_code=201)
 def create_case(body: schemas.CaseCreate, db: Session = Depends(get_db),
                 user: CurrentUser = Depends(require_permission("cases:manage"))):
+    # Referenced rows must exist in the caller's tenant (audit M3).
+    student = db.query(models.ResearchStudent).filter(
+        models.ResearchStudent.id == body.student_id,
+        models.ResearchStudent.tenant_id == user.tenant_id).first()
+    if not student:
+        raise HTTPException(422, "student_id does not exist in this tenant")
+    if body.supervisor_id:
+        sup = db.query(models.Supervisor).filter(
+            models.Supervisor.id == body.supervisor_id,
+            models.Supervisor.tenant_id == user.tenant_id).first()
+        if not sup:
+            raise HTTPException(422, "supervisor_id does not exist in this tenant")
     # case_ref is sequential per tenant in production; here a readable ref.
     count = db.query(models.ResearchCase).filter(models.ResearchCase.tenant_id == user.tenant_id).count()
     case = models.ResearchCase(tenant_id=user.tenant_id, case_ref=f"TT-GU-2026-{count+1:04d}",

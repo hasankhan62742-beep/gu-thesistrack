@@ -239,7 +239,7 @@ export default function LoginPage() {
         ) : null}
       </div>
       <footer className="px-4 py-4 text-center text-xs text-slate-400">
-        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database, no student records yet.
+        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database.
       </footer>
     </div>
   );

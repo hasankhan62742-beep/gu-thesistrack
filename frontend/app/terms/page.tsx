@@ -22,7 +22,7 @@ export default function TermsPage() {
     <PublicPage title="Terms — Pilot Build">
       <p><strong>Prototype only.</strong> GU ThesisTrack is a prototype proposed for Ghazi University. It is not an official university system, and nothing shown here is a real university decision, approval or record.</p>
       <p><strong>Pilot data:</strong> the pilot starts with the faculty and department structure and no student records. Any records added during evaluation are pilot/evaluation data unless Ghazi University formally adopts the system.</p>
-      <p><strong>Login:</strong> access uses real role-based login. Accounts are created by the university admin, and you should change your password after first login.</p>
+      <p><strong>Login:</strong> access uses real role-based login. You create your own account with an emailed verification code; the university admin grants roles (BASR, supervisor, etc.) from inside the app. Keep your password private.</p>
       <p><strong>Integrations:</strong> WhatsApp, email notifications, Turnitin and DOI/Crossref are NOT configured yet, and nothing is sent through them.</p>
       <p><strong>Compliance and integrity scores:</strong> informational indicators only. They are never official approvals, and a human verification step is always required.</p>
       <p><strong>Liability:</strong> the pilot is provided as-is for evaluation. Production use requires formal Ghazi University approval, a data-protection review and configured integrations.</p>

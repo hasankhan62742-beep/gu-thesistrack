@@ -28,7 +28,8 @@ def list_tickets(status: str | None = Query(None), page: int = Query(1, ge=1),
                  page_size: int = Query(20, ge=1, le=100),
                  db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
     q = db.query(models.SupportTicket).filter(models.SupportTicket.tenant_id == user.tenant_id)
-    if "student" in user.roles and not (set(user.roles) & _STAFF_ROLES):
+    if not (set(user.roles) & _STAFF_ROLES):
+        # Default-deny (audit H2): non-staff see only their own tickets.
         q = q.filter(models.SupportTicket.user_id == user.id)
     if status:
         q = q.filter(models.SupportTicket.status == status)
@@ -44,8 +45,8 @@ def get_ticket(ticket_id: str, db: Session = Depends(get_db),
         raise HTTPException(404, "Support ticket not found")
     if t.tenant_id != user.tenant_id:
         raise HTTPException(403, "Cross-tenant access denied")
-    if "student" in user.roles and not (set(user.roles) & _STAFF_ROLES) and t.user_id != user.id:
-        raise HTTPException(403, "Students may read only their own tickets")
+    if not (set(user.roles) & _STAFF_ROLES) and t.user_id != user.id:
+        raise HTTPException(403, "You may read only your own tickets")
     return _out(t)
 
 
@@ -87,6 +88,11 @@ def update_ticket(ticket_id: str, body: schemas.SupportTicketUpdate,
             raise HTTPException(400, f"Unknown status '{body.status}'")
         t.status = body.status
     if body.assigned_to is not None:
+        assignee = db.query(models.User).filter(
+            models.User.id == body.assigned_to,
+            models.User.tenant_id == user.tenant_id).first()
+        if not assignee:
+            raise HTTPException(422, "assigned_to does not exist in this tenant")
         t.assigned_to = body.assigned_to
     db.commit(); db.refresh(t)
     return _out(t)

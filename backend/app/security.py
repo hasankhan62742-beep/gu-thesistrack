@@ -99,8 +99,8 @@ class JsonBodySizeLimitMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        content_type = request.headers.get("content-type", "")
-        if content_type.startswith("application/json"):
+        content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if content_type == "application/json" or content_type.endswith("+json"):
             length = request.headers.get("content-length")
             if length is not None:
                 try:
@@ -111,6 +111,18 @@ class JsonBodySizeLimitMiddleware(BaseHTTPMiddleware):
                         )
                 except ValueError:
                     pass
+            else:
+                # Chunked / no length (audit L2): buffer with a hard cap
+                # and replay the body to the downstream app.
+                body = b""
+                async for chunk in request.stream():
+                    body += chunk
+                    if len(body) > MAX_JSON_BODY_BYTES:
+                        return JSONResponse(
+                            status_code=413,
+                            content={"detail": "Request body too large"},
+                        )
+                request._body = body  # Starlette replay for downstream
         return await call_next(request)
 
 

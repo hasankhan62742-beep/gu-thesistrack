@@ -19,7 +19,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
 from pydantic import BaseModel
 
-SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-only-change-me-in-production")
+_DEV_SECRET = "dev-only-change-me-in-production"
+SECRET_KEY = os.environ.get("JWT_SECRET_KEY", _DEV_SECRET)
+if os.environ.get("ENVIRONMENT", "development").lower() == "production":
+    # Fail closed (audit C2): a missing/default/short JWT secret in
+    # production would let anyone with repo access forge admin tokens.
+    if SECRET_KEY == _DEV_SECRET or len(SECRET_KEY) < 32:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be set to a random value of at least "
+            "32 characters in production")
 ALGORITHM = "HS256"
 # Short-lived access tokens (Layer 2): 15 minutes by default, env-overridable.
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
@@ -103,6 +111,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def create_access_token(data: dict, expires_minutes: int = ACCESS_TOKEN_EXPIRE_MINUTES) -> str:
     payload = dict(data)
+    payload.setdefault("type", "access")
     payload["exp"] = datetime.now(timezone.utc) + timedelta(minutes=expires_minutes)
     payload["iat"] = datetime.now(timezone.utc)
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
@@ -126,6 +135,13 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Not authenticated")
     payload = decode_token(creds.credentials)
+    # Audit C1: MFA challenge tokens carry purpose/type "mfa" and must
+    # never work as access tokens. Tokens minted before the type claim
+    # existed (no type, no purpose) are accepted until they expire
+    # (15 min) so a deploy does not log everyone out.
+    if payload.get("purpose") == "mfa" or payload.get("type") not in (None, "access"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Invalid token type")
     try:
         return CurrentUser(
             id=str(payload["sub"]), email=payload["email"],
@@ -171,23 +187,56 @@ def assert_same_tenant(user: CurrentUser, resource_tenant_id: str) -> None:
                             detail="Cross-tenant access denied")
 
 
-def assert_case_access(user: CurrentUser, case: "object") -> None:
-    """Row-level case access: students own cases only; examiners assigned
-    cases only; supervisors/co-supervisors their assigned cases only.
-    Admin-type roles may read cases inside their own tenant (checked by
-    the caller via assert_same_tenant). `case` is expected to expose
-    tenant_id / student_id / supervisor_id / examiner ids — duck-typed so
-    unit tests can use simple stand-ins."""
-    assert_same_tenant(user, getattr(case, "tenant_id"))
-    if "student" in user.roles and getattr(case, "student_id", None) != user.student_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Students may access only their own cases")
-    if "external_examiner" in user.roles:
-        assigned = getattr(case, "examiner_ids", []) or []
-        if user.id not in assigned:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Examiner not assigned to this case")
+def assert_case_access(user: CurrentUser, case: "object", db=None) -> None:
+    """Row-level case access — DEFAULT DENY (audit H1).
 
+    Allowed only when one of these holds:
+    - staff role with ``cases:read`` (or CoE ``cases:read_exam_stage``)
+      inside the same tenant;
+    - the owning student;
+    - the assigned supervisor / co-supervisor (resolved via DB);
+    - an examiner explicitly assigned to the case.
+    Everyone else — including users with no roles, unassigned
+    supervisors/co-supervisors/examiners, and other students — is 403.
+    """
+    assert_same_tenant(user, getattr(case, "tenant_id"))
+    if has_permission(user, "cases:read") or has_permission(user, "cases:read_exam_stage"):
+        return
+    if "student" in user.roles:
+        sid = user.student_id or (resolve_student_id(db, user) if db is not None else None)
+        if sid and getattr(case, "student_id", None) == sid:
+            return
+    if db is not None and "supervisor" in user.roles:
+        sup_id = resolve_supervisor_id(db, user)
+        if sup_id and getattr(case, "supervisor_id", None) == sup_id:
+            return
+    if db is not None and "co_supervisor" in user.roles:
+        try:
+            from . import models
+            row = db.query(models.CoSupervisor).filter(
+                models.CoSupervisor.user_id == user.id,
+                models.CoSupervisor.tenant_id == user.tenant_id).first()
+            if row and getattr(case, "co_supervisor_id", None) == row.id:
+                return
+        except Exception:
+            pass
+    if "external_examiner" in user.roles:
+        assigned = getattr(case, "examiner_ids", None) or []
+        if user.id in assigned:
+            return
+        if db is not None:
+            try:
+                from . import models
+                row = db.query(models.ExaminerAssignment).filter(
+                    models.ExaminerAssignment.case_id == getattr(case, "id", None),
+                    models.ExaminerAssignment.examiner_user_id == user.id,
+                    models.ExaminerAssignment.status == "assigned").first()
+                if row:
+                    return
+            except Exception:
+                pass
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                        detail="You do not have access to this case")
 
 def permissions_for_roles(roles: Iterable[str]) -> set[str]:
     out: set[str] = set()

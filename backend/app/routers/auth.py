@@ -86,6 +86,9 @@ VERIFICATION_CODE_TTL_MINUTES = 15
 VERIFICATION_MAX_ATTEMPTS = 5
 VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
 
+# Precomputed bcrypt hash for timing-equalised unknown-email logins.
+_DUMMY_PASSWORD_HASH = hash_password("timing-equalisation-dummy-password")
+
 _REGISTER_MESSAGE = ("If this email can be registered, a 6-digit verification "
                      "code has been sent to it. Enter the code to finish "
                      "creating your account.")
@@ -117,7 +120,11 @@ def _issue_verification_code(db: Session, user: models.User, now: datetime) -> s
     code = f"{secrets.randbelow(1_000_000):06d}"
     user.verification_code_hash = _hash_verification_code(user.id, code)
     user.verification_expires_at = now + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES)
-    user.verification_attempts = 0
+    # Attempts are NOT reset on re-issue within 24h (audit H7): the
+    # 5-try cap must not be renewable by requesting fresh codes.
+    last = _aware(user.verification_last_sent_at)
+    if last is None or (now - last).total_seconds() >= 24 * 3600:
+        user.verification_attempts = 0
     user.verification_last_sent_at = now
     db.add(user)
     return code
@@ -176,7 +183,7 @@ def _mfa_token_for(user: models.User, role_names: list[str]) -> str:
     from ..auth import SECRET_KEY, ALGORITHM
     now = datetime.now(timezone.utc)
     payload = {"sub": user.id, "email": user.email, "tenant_id": user.tenant_id,
-               "roles": role_names, "purpose": "mfa",
+               "roles": role_names, "purpose": "mfa", "type": "mfa",
                "exp": now + timedelta(minutes=5), "iat": now}
     return pyjwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -214,6 +221,15 @@ def _issue_tokens(db: Session, user: models.User, role_names: list[str],
         mfa_setup_required=_mfa_required_for(role_names) and not user.mfa_enabled)
 
 
+def _record_mfa_failure(db: Session, user: models.User) -> None:
+    """Second-factor failures count toward the login lockout (audit M1)."""
+    user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+    if user.failed_login_attempts >= MAX_FAILED_LOGINS:
+        user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+    db.add(user)
+    db.commit()
+
+
 def _check_second_factor(db: Session, user: models.User, role_names: list[str],
                          totp_code: str | None, recovery_code: str | None) -> bool:
     """True when the presented second factor is valid. Consumes a
@@ -228,6 +244,7 @@ def _check_second_factor(db: Session, user: models.User, role_names: list[str],
                                 "MFA is misconfigured for this account — contact an administrator") from exc
         if verify_totp(secret, totp_code):
             return True
+        _record_mfa_failure(db, user)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid two-factor code")
     if recovery_code:
         stored = json.loads(user.mfa_recovery_hashes or "[]")
@@ -241,6 +258,7 @@ def _check_second_factor(db: Session, user: models.User, role_names: list[str],
                         details=f"Recovery code used ({len(remaining)} remaining)")
             db.commit()
             return True
+        _record_mfa_failure(db, user)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid recovery code")
     return False
 
@@ -272,12 +290,14 @@ def register(request: Request, body: schemas.RegisterRequest,
                                "Try logging in."})
 
     if existing is not None:
-        # Unverified re-registration: whoever proves control of the inbox
-        # owns the account, so refresh name/password and re-issue a code.
+        # Unverified re-registration (audit H7): NEVER overwrite the
+        # name/password (account pre-hijacking), and honour the same
+        # 60s send cooldown as resend (email-bombing / quota burn).
+        last_sent = _aware(existing.verification_last_sent_at)
+        if last_sent is not None and (now - last_sent).total_seconds() \
+                < VERIFICATION_RESEND_COOLDOWN_SECONDS:
+            return schemas.MessageResponse(message=_REGISTER_MESSAGE, email=email)
         user = existing
-        user.full_name = body.full_name
-        user.password_hash = hash_password(body.password)
-        user.is_active = True
         action = "auth.register_resent"
     else:
         user = models.User(
@@ -395,9 +415,11 @@ def resend_verification(request: Request, body: schemas.ResendVerificationReques
 def login(request: Request, body: schemas.LoginRequest, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     user = db.query(models.User).filter(
-        models.User.email == body.email, models.User.deleted_at.is_(None)).first()
+        models.User.email == body.email.strip().lower(),
+        models.User.deleted_at.is_(None)).first()
     if user is None:
-        # Generic error: never reveal whether the email exists.
+        # Dummy bcrypt verify so timing does not reveal existence (M7).
+        verify_password(body.password, _DUMMY_PASSWORD_HASH)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Invalid email or password")
     if user.locked_until is not None:
@@ -502,7 +524,8 @@ def refresh(request: Request, body: schemas.RefreshRequest, db: Session = Depend
     if status_ != "ok" or row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
     user = db.query(models.User).filter(models.User.id == row.user_id).first()
-    if user is None or not user.is_active:
+    if (user is None or not user.is_active or not user.is_verified
+            or user.deleted_at is not None or user.tenant_id != row.tenant_id):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
     role_names = _role_names(db, user)
     raw, _replacement = rotate_refresh_token(db, row)
@@ -568,7 +591,8 @@ def change_password(request: Request, body: schemas.ChangePasswordRequest,
 # ------------------------------------------------------------------ MFA setup
 @router.post("/mfa/setup", response_model=schemas.MfaSetupResponse)
 @limiter.limit("10/minute")
-def mfa_setup(request: Request, db: Session = Depends(get_db),
+def mfa_setup(request: Request, body: schemas.MfaSetupRequest,
+              db: Session = Depends(get_db),
               user: CurrentUser = Depends(get_current_user)):
     """Start MFA enrolment: generates a TOTP secret (returned ONCE with
     its otpauth:// URL for the authenticator app) and 8 one-time
@@ -577,11 +601,28 @@ def mfa_setup(request: Request, db: Session = Depends(get_db),
     row = db.query(models.User).filter(models.User.id == user.id).first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    # Audit H5: a stolen access token alone must not replace the second
+    # factor. Password always; current TOTP too when MFA is enabled.
+    if not verify_password(body.password, row.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Password is incorrect")
+    if row.mfa_enabled:
+        try:
+            current_secret = decrypt_secret(row.mfa_secret_enc)
+        except Exception as exc:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                "MFA is misconfigured for this account") from exc
+        if not body.totp_code or not verify_totp(current_secret, body.totp_code):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED,
+                                "Current two-factor code required to replace MFA")
     secret = new_totp_secret()
     codes = generate_recovery_codes()
     row.mfa_secret_enc = encrypt_secret(secret)
     row.mfa_recovery_hashes = json.dumps([hash_recovery_code(c) for c in codes])
     db.add(row)
+    write_audit(db, tenant_id=row.tenant_id, action="auth.mfa_setup_started",
+                resource_type="user", resource_id=row.id, actor=row,
+                details="MFA setup/rotation started (password verified)",
+                ip_address=_client_ip(request))
     db.commit()
     return schemas.MfaSetupResponse(
         otpauth_url=provisioning_uri(secret, user.email),

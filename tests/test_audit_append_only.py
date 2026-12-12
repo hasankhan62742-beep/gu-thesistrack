@@ -90,6 +90,13 @@ def test_existing_audit_writes_still_work(api):
     """Login + BASR decision audit writes (the two existing writers)
     must keep working with the trigger installed."""
     client, db, ids = api
+    from datetime import date
+    db.add(models.BasrMeeting(id="m-1", tenant_id="t-gu", meeting_ref="BASR-1",
+                              meeting_date=date(2026, 12, 11)))
+    db.flush()
+    db.add(models.BasrAgendaItem(id="ag-1", tenant_id="t-gu", meeting_id="m-1",
+                                 case_id="case-1", agenda_no=1, item_type="synopsis"))
+    db.commit()
     # BASR decision endpoint writes an AuditLog row directly.
     r = client.post("/api/v1/basr/decisions", json={
         "agenda_item_id": "ag-1", "case_id": "case-1", "meeting_id": "m-1",

@@ -18,22 +18,35 @@ router = APIRouter(prefix="/supervision-meetings", tags=["supervision-meetings"]
 
 
 def _visible_case_ids(db: Session, user: CurrentUser) -> list[str] | None:
+    """Case ids the caller may see, or None for 'all in tenant'.
+
+    Default-deny (audit H2): only staff with cases:read see the whole
+    tenant; everyone else sees own/assigned cases only; no-role and
+    unassigned users see nothing."""
+    if has_permission(user, "cases:read"):
+        return None
+    allowed: set[str] = set()
     if "student" in user.roles:
         sid = user.student_id or resolve_student_id(db, user)
-        if not sid:
-            return []
-        return [c.id for c in db.query(models.ResearchCase.id).filter(
-            models.ResearchCase.tenant_id == user.tenant_id,
-            models.ResearchCase.student_id == sid).all()]
-    if "supervisor" in user.roles and "coordinator" not in user.roles \
-            and "university_admin" not in user.roles and "super_admin" not in user.roles:
+        if sid:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.student_id == sid).all()}
+    if "supervisor" in user.roles:
         sup_id = resolve_supervisor_id(db, user)
-        if not sup_id:
-            return []
-        return [c.id for c in db.query(models.ResearchCase.id).filter(
-            models.ResearchCase.tenant_id == user.tenant_id,
-            models.ResearchCase.supervisor_id == sup_id).all()]
-    return None
+        if sup_id:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.supervisor_id == sup_id).all()}
+    if "co_supervisor" in user.roles:
+        row = db.query(models.CoSupervisor).filter(
+            models.CoSupervisor.user_id == user.id,
+            models.CoSupervisor.tenant_id == user.tenant_id).first()
+        if row:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.co_supervisor_id == row.id).all()}
+    return sorted(allowed)
 
 
 def _out(m: models.SupervisionMeeting) -> schemas.SupervisionMeetingOut:
@@ -115,6 +128,12 @@ def update_meeting(meeting_id: str, body: schemas.SupervisionMeetingUpdate,
     if not (has_permission(user, "meetings:record") or has_permission(user, "cases:manage")
             or "university_admin" in user.roles or "super_admin" in user.roles):
         raise HTTPException(403, "Only a supervisor, coordinator or admin may update a meeting")
+    if "supervisor" in user.roles and "coordinator" not in user.roles \
+            and "university_admin" not in user.roles and "super_admin" not in user.roles:
+        case = db.query(models.ResearchCase).filter(
+            models.ResearchCase.id == m.case_id).first()
+        if not case or case.supervisor_id != resolve_supervisor_id(db, user):
+            raise HTTPException(403, "Supervisors may update meetings only for their own cases")
     if body.notes is not None:
         m.notes = body.notes
     if body.next_action is not None:

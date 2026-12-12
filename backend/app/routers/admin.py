@@ -8,7 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from ..audit import write_audit
-from ..auth import CurrentUser, assert_same_tenant, hash_password, require_roles, ALL_ROLES
+from ..auth import (
+    CurrentUser, assert_same_tenant, hash_password, require_roles, ALL_ROLES,
+    revoke_all_refresh_tokens,
+)
 from ..database import get_db
 from ..profiles import load_profiles
 from .. import models, schemas
@@ -107,7 +110,7 @@ def cleanup_upload_sessions(db: Session = Depends(get_db),
     were never verified hold no document record; their storage bytes
     are orphaned by design and swept by a lifecycle rule on the
     `sessions/` storage prefix."""
-    expired = cleanup_expired_upload_sessions(db)
+    expired = cleanup_expired_upload_sessions(db, tenant_id=user.tenant_id)
     return {"expired": expired}
 
 @router.post("/users", response_model=schemas.UserOut, status_code=201)
@@ -120,6 +123,9 @@ def create_user(body: schemas.UserCreate, db: Session = Depends(get_db),
     unknown = [r for r in body.roles if r not in ALL_ROLES]
     if unknown:
         raise HTTPException(422, f"Unknown role(s): {', '.join(unknown)}")
+    if "super_admin" in body.roles and "super_admin" not in user.roles:
+        raise HTTPException(403, "Only a Super Admin may grant the Super Admin role")
+    body.email = body.email.strip().lower()
     if db.query(models.User).filter(models.User.email == body.email).first():
         raise HTTPException(409, "Email already registered")
     # Admin-created accounts are trusted: active + verified, so the
@@ -204,14 +210,29 @@ def update_user_roles(user_id: str, body: schemas.UpdateUserRolesRequest,
     if unknown:
         raise HTTPException(422, f"Unknown role(s): {', '.join(unknown)}")
     new_roles = sorted(set(body.roles))
+    if "super_admin" in new_roles and "super_admin" not in user.roles:
+        raise HTTPException(403, "Only a Super Admin may grant the Super Admin role")
     _set_tenant_context(db, user.tenant_id)
     target = _target_user(db, user, user_id)
     old_roles = _admin_user_out(db, target).roles
-    if target.id == user.id and "university_admin" in old_roles \
-            and "university_admin" not in new_roles:
-        raise HTTPException(
-            400, "You cannot remove your own University Admin role — "
-                 "ask another admin to do it.")
+    for admin_role in ("university_admin", "super_admin"):
+        if target.id == user.id and admin_role in old_roles \
+                and admin_role not in new_roles:
+            raise HTTPException(
+                400, "You cannot remove your own admin role — "
+                     "ask another admin to do it.")
+    # Last-admin protection: never leave the tenant with no admin.
+    if "university_admin" in old_roles and "university_admin" not in new_roles:
+        admin_role_row = db.query(models.Role).filter(
+            models.Role.name == "university_admin").first()
+        if admin_role_row:
+            others = db.query(models.UserRole).filter(
+                models.UserRole.role_id == admin_role_row.id,
+                models.UserRole.tenant_id == user.tenant_id,
+                models.UserRole.user_id != target.id).count()
+            if others == 0:
+                raise HTTPException(
+                    400, "Cannot remove the last University Admin of this tenant.")
     role_rows = {r.name: r for r in db.query(models.Role)
                  .filter(models.Role.name.in_(new_roles)).all()}
     missing = [r for r in new_roles if r not in role_rows]
@@ -222,6 +243,9 @@ def update_user_roles(user_id: str, body: schemas.UpdateUserRolesRequest,
     for name in new_roles:
         db.add(models.UserRole(user_id=target.id, role_id=role_rows[name].id,
                                tenant_id=target.tenant_id, granted_by=user.id))
+    # Role change takes effect immediately: kill existing sessions so
+    # stale role claims cannot ride the refresh chain (audit H4/M2).
+    revoke_all_refresh_tokens(db, target.id)
     write_audit(db, tenant_id=user.tenant_id, action="user.roles_updated",
                 resource_type="user", resource_id=target.id, actor=user,
                 details=(f"Roles for {target.email}: "
@@ -243,6 +267,8 @@ def update_user_active(user_id: str, body: schemas.UpdateUserActiveRequest,
         raise HTTPException(400, "You cannot disable your own account.")
     target.is_active = body.is_active
     db.add(target)
+    if not body.is_active:
+        revoke_all_refresh_tokens(db, target.id)
     write_audit(db, tenant_id=user.tenant_id,
                 action="user.enabled" if body.is_active else "user.disabled",
                 resource_type="user", resource_id=target.id, actor=user,

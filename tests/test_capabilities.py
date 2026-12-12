@@ -75,22 +75,18 @@ def test_student_on_own_case_sees_submit_allowed(api):
 
 
 def test_student_on_anothers_case_sees_submit_blocked(api):
+    # Audit Round 2 (H1): capabilities no longer leak case metadata to
+    # users with no access — another student's case is a plain 403.
     client, db, ids = api
     r = client.get("/api/v1/research-cases/case-1/capabilities", headers=stu2_h())
-    assert r.status_code == 200, r.text
-    body = r.json()
-    b = _blocked(body, "submit_synopsis")
-    assert b is not None and "not your case" in b["reason"]
-    assert _blocked(body, "view_case") is not None
-    assert _blocked(body, "upload_document") is not None
+    assert r.status_code == 403, r.text
 
 
 def test_examiner_unassigned_case_review_blocked(api):
+    # Audit Round 2 (H1): unassigned examiner gets 403, not metadata.
     client, db, ids = api
     r = client.get("/api/v1/research-cases/case-2/capabilities", headers=exam_h())
-    assert r.status_code == 200, r.text
-    b = _blocked(r.json(), "submit_evaluation")
-    assert b is not None and "not assigned" in b["reason"]
+    assert r.status_code == 403, r.text
 
 
 def test_examiner_assigned_case_review_allowed(api):

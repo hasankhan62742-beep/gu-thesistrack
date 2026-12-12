@@ -209,13 +209,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         {role ? (
           <div className="rounded-lg border border-navy-700 px-3 py-2.5 text-[11px] leading-relaxed text-slate-400">
             {!collapsed ? (
-              <>Signed in as <span className="text-slate-200">{store.user.name}</span> ({store.user.roleLabel}). Items above are limited to what this role may access; other areas show a permission message when opened directly.</>
+              <>Signed in as <span className="break-words text-slate-200">{store.user.name}</span> ({store.user.roleLabel}). Items above are limited to what this role may access; other areas show a permission message when opened directly.</>
             ) : <Lock className="mx-auto h-4 w-4" />}
           </div>
         ) : null}
       </nav>
       <div className="border-t border-navy-800 px-4 py-3 text-[11px] leading-relaxed text-slate-400">
-        {!collapsed ? "Demo mode — local data. WhatsApp / Email / Turnitin NOT configured." : null}
+        {!collapsed ? (isLiveBackend ? "Live pilot — real database. Email verification is on. WhatsApp / Turnitin not configured yet." : isDemoMode ? "Demo mode — local data. WhatsApp / Email / Turnitin NOT configured." : "Backend not configured.") : null}
       </div>
     </>
   );
@@ -237,7 +237,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       <div className={`flex min-h-screen flex-1 flex-col transition-all ${collapsed ? "md:pl-[68px]" : "md:pl-64"}`}>
         <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-950">
-          {isLiveBackend ? "Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured."}
+          {isLiveBackend ? "Prototype — Proposed for Ghazi University." : isDemoMode ? "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured." : "Backend not configured — set NEXT_PUBLIC_API_URL. Prototype — Proposed for Ghazi University."}
         </div>
         <header className="sticky top-0 z-20 border-b border-line bg-white px-3 py-2 sm:px-4">
           <div className="flex items-center gap-2 sm:gap-3">
@@ -368,7 +368,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             </div>
 
             <span className={`hidden shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-block ${isLiveBackend ? "bg-emerald-100 text-emerald-800" : "bg-gold/15 text-[#A34E08]"}`}>
-              {isLiveBackend ? "Live" : "Demo mode"}
+              {isLiveBackend ? "Live" : isDemoMode ? "Demo mode" : "Not configured"}
             </span>
           </div>
         </header>

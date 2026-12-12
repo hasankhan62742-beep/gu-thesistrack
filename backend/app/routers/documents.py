@@ -99,7 +99,7 @@ def _session_out(s: models.UploadSession) -> schemas.UploadSessionOut:
     return schemas.UploadSessionOut(
         id=s.id, case_id=s.case_id, category=s.category, file_name=s.file_name,
         declared_size_bytes=s.declared_size_bytes, declared_sha256=s.declared_sha256,
-        declared_mime_type=s.declared_mime_type, status=s.status, storage_key=s.storage_key,
+        declared_mime_type=s.declared_mime_type, status=s.status,
         received_size_bytes=s.received_size_bytes, received_sha256=s.received_sha256,
         received_mime_type=s.received_mime_type, verification_errors=s.verification_errors,
         document_id=s.document_id, expires_at=s.expires_at, created_at=s.created_at,
@@ -112,6 +112,10 @@ def _get_session(db: Session, user: CurrentUser, session_id: str) -> models.Uplo
         raise HTTPException(404, "Upload session not found")
     if s.tenant_id != user.tenant_id:
         raise HTTPException(403, "Cross-tenant access denied")
+    # Audit H3: only the session creator (or an admin) may touch it.
+    if s.created_by != user.id and not (
+            {"university_admin", "super_admin"} & set(user.roles)):
+        raise HTTPException(403, "Upload session belongs to another user")
     return s
 
 
@@ -125,7 +129,7 @@ def _expire_if_stale(db: Session, s: models.UploadSession) -> models.UploadSessi
     return s
 
 
-def cleanup_expired_upload_sessions(db: Session) -> int:
+def cleanup_expired_upload_sessions(db: Session, tenant_id: str | None = None) -> int:
     """Mark all stale created/uploaded sessions expired. Called by the
     admin cleanup endpoint (and safe to call from a cron). Returns the
     count expired. Note: this expires the *session record* only — the
@@ -133,11 +137,11 @@ def cleanup_expired_upload_sessions(db: Session) -> int:
     design (no document record ever points at them) and can be swept
     by a storage lifecycle rule on the `sessions/` prefix."""
     now = datetime.now(timezone.utc)
-    stale = (
-        db.query(models.UploadSession)
-        .filter(models.UploadSession.status.in_(("created", "uploaded")))
-        .all()
-    )
+    q = db.query(models.UploadSession).filter(
+        models.UploadSession.status.in_(("created", "uploaded")))
+    if tenant_id:
+        q = q.filter(models.UploadSession.tenant_id == tenant_id)
+    stale = q.all()
     count = 0
     for s in stale:
         expires = _as_aware(s.expires_at)
@@ -213,15 +217,15 @@ def _safe_filename(name: str) -> str:
     return _FILENAME_BAD.sub("_", base)[:200]
 
 
+_UPLOAD_ROLES = {"student", "supervisor", "co_supervisor", "coordinator",
+                 "university_admin", "super_admin"}
+
+
 def _can_upload(user: CurrentUser) -> bool:
-    if "student" in user.roles:
-        return has_permission(user, "documents:upload_own")
-    return (
-        has_permission(user, "documents:read")
-        or has_permission(user, "documents:read_assigned")
-        or has_permission(user, "cases:manage")
-        or has_permission(user, "cases:read")
-    )
+    # Audit H1: read access alone never grants upload. Only the owning
+    # student, assigned supervisor/co-supervisor (case check enforces
+    # assignment), coordinator, or admin may add document versions.
+    return bool(_UPLOAD_ROLES & set(user.roles))
 
 
 def _can_read_doc(user: CurrentUser) -> bool:
@@ -244,18 +248,7 @@ def _case_for(user: CurrentUser, db: Session, case_id: str) -> models.ResearchCa
         sid = resolve_student_id(db, user)
         if sid:
             user = CurrentUser(**{**user.model_dump(), "student_id": sid})
-    # Examiners: assigned-only, resolved via examiner_assignments
-    # (ResearchCase itself carries no examiner list).
-    if "external_examiner" in user.roles:
-        assert_same_tenant(user, case.tenant_id)
-        assigned = db.query(models.ExaminerAssignment).filter(
-            models.ExaminerAssignment.case_id == case.id,
-            models.ExaminerAssignment.examiner_user_id == user.id,
-            models.ExaminerAssignment.status == "assigned").first()
-        if not assigned:
-            raise HTTPException(403, "Examiner not assigned to this case")
-        return case
-    assert_case_access(user, case)
+    assert_case_access(user, case, db)
     return case
 
 
@@ -306,6 +299,10 @@ async def upload_document(
         raise HTTPException(415, f"Unsupported declared content type '{declared}': only PDF and DOCX are accepted")
     if declared != sniffed:
         raise HTTPException(415, "Declared content type does not match the file content")
+    if sniffed.endswith("wordprocessingml.document"):
+        zip_errors = _check_zip_safety(data)
+        if zip_errors:
+            raise HTTPException(415, f"Unsafe DOCX container: {'; '.join(zip_errors)}")
 
     if not storage.storage_configured():
         raise HTTPException(
@@ -350,7 +347,7 @@ async def upload_document(
         raise HTTPException(503, str(exc)) from exc
     except storage.StorageError as exc:
         db.rollback()
-        raise HTTPException(502, f"Storage backend error: {exc}") from exc
+        raise HTTPException(502, "Storage backend error") from exc
 
     doc.file_name = safe_name
     doc.mime_type = sniffed
@@ -445,7 +442,7 @@ async def upload_session_bytes(session_id: str, file: UploadFile = File(...),
     except storage.StorageNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc
     except storage.StorageError as exc:
-        raise HTTPException(502, f"Storage backend error: {exc}") from exc
+        raise HTTPException(502, "Storage backend error") from exc
     # Record what the server actually received — verify() re-checks this
     # against the bytes in storage and the client's declaration.
     s.received_size_bytes = total
@@ -541,11 +538,25 @@ def list_documents(case_id: str | None = Query(None), db: Session = Depends(get_
     if case_id:
         _case_for(user, db, case_id)  # enforces own-case / assigned-only
         q = q.filter(models.ThesisDocument.case_id == case_id)
-    elif "student" in user.roles:
-        sid = user.student_id or resolve_student_id(db, user)
-        case_ids = [c.id for c in db.query(models.ResearchCase.id)
-                    .filter(models.ResearchCase.tenant_id == user.tenant_id,
-                            models.ResearchCase.student_id == sid).all()] if sid else []
+    elif not has_permission(user, "documents:read"):
+        # Default-deny (audit H1): own/assigned cases' documents only.
+        case_ids: set[str] = set()
+        if "student" in user.roles:
+            sid = user.student_id or resolve_student_id(db, user)
+            if sid:
+                case_ids |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                    models.ResearchCase.tenant_id == user.tenant_id,
+                    models.ResearchCase.student_id == sid).all()}
+        if "supervisor" in user.roles:
+            sup_id = resolve_supervisor_id(db, user)
+            if sup_id:
+                case_ids |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                    models.ResearchCase.tenant_id == user.tenant_id,
+                    models.ResearchCase.supervisor_id == sup_id).all()}
+        if "external_examiner" in user.roles:
+            case_ids |= {r.case_id for r in db.query(models.ExaminerAssignment).filter(
+                models.ExaminerAssignment.examiner_user_id == user.id,
+                models.ExaminerAssignment.status == "assigned").all()}
         q = q.filter(models.ThesisDocument.case_id.in_(case_ids)) if case_ids else q.filter(False)
     rows = q.order_by(models.ThesisDocument.uploaded_at.desc()).all()
     out: list[schemas.DocumentOut] = []
@@ -603,7 +614,7 @@ def download_document(document_id: str, db: Session = Depends(get_db),
         url = storage.create_signed_url(doc.storage_bucket or storage.BUCKET,
                                         doc.storage_key, SIGNED_URL_TTL_SECONDS)
     except storage.StorageError as exc:
-        raise HTTPException(502, f"Storage backend error: {exc}") from exc
+        raise HTTPException(502, "Storage backend error") from exc
     # Audit document access (Layer 2): who received a signed URL, when.
     write_audit(db, tenant_id=user.tenant_id, action="document.download",
                 resource_type="thesis_document", resource_id=doc.id, actor=user,

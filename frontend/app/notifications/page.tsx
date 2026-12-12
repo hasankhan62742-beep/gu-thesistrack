@@ -31,7 +31,7 @@ export default function NotificationsPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">Notifications</h1>
-          <p className="mt-1 text-sm text-muted">{unread} unread · In-app notifications from the live system. WhatsApp is not configured yet; email is used for account verification.</p>
+          <p className="mt-1 text-sm text-muted">{unread} unread · {isLiveBackend ? "In-app notifications from the live system. WhatsApp is not configured yet; email is used for account verification." : "Demo notifications stored in this browser. Nothing is sent."}</p>
         </div>
         <Btn variant="secondary" onClick={() => store.markAllNotificationsRead()}>Mark all as read</Btn>
       </div>

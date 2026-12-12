@@ -26,7 +26,8 @@ def list_notifications(page: int = Query(1, ge=1), page_size: int = Query(20, ge
     Rows are written by the notification service when events fire; an empty
     production database returns [] — never fabricated notifications."""
     q = db.query(models.Notification).filter(models.Notification.tenant_id == user.tenant_id)
-    if "student" in user.roles and "university_admin" not in user.roles and "super_admin" not in user.roles:
+    if not ({"university_admin", "super_admin", "coordinator"} & set(user.roles)):
+        # Default-deny (audit H2): only notification managers see all.
         q = q.filter(models.Notification.user_id == user.id)
     rows = (q.order_by(models.Notification.created_at.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
@@ -38,7 +39,9 @@ def list_notifications(page: int = Query(1, ge=1), page_size: int = Query(20, ge
 @router.get("/events")
 def events(user: CurrentUser = Depends(get_current_user)):
     return {"events": NOTIFICATION_EVENTS, "mode": _service.mode,
-            "note": "DEMO mode: email/WhatsApp are simulated, never claimed as delivered."}
+            "note": ("Notification email/WhatsApp sends are not enabled yet; "
+                     "email is configured for account verification codes. "
+                     "Nothing is claimed as delivered unless it was sent.")}
 
 @router.post("/send-in-app")
 def send_in_app(body: schemas.NotificationSendRequest,
@@ -48,8 +51,18 @@ def send_in_app(body: schemas.NotificationSendRequest,
     if target is None:
         raise HTTPException(404, "Recipient not found")
     assert_same_tenant(user, target.tenant_id)
-    msg = _service.send_in_app(body.user_id, body.event_type, body.title, body.body)
-    return {"status": msg.status, "channel": msg.channel, "detail": msg.detail}
+    # Persist a real in-app row (audit M4) instead of an in-memory list.
+    row = models.Notification(
+        tenant_id=user.tenant_id, user_id=body.user_id, event_type=body.event_type,
+        channel="in_app", title=body.title, body=body.body, status="sent")
+    db.add(row)
+    db.add(models.AuditLog(tenant_id=user.tenant_id, actor_id=user.id,
+                           actor_email=user.email, action="notification.send_in_app",
+                           resource_type="user", resource_id=body.user_id,
+                           details=f"In-app notification: {body.title}"))
+    db.commit()
+    return {"status": "sent", "channel": "in_app",
+            "detail": "Stored in-app notification."}
 
 @router.post("/send-email")
 def send_email(body: schemas.EmailSendRequest,
@@ -62,6 +75,17 @@ def send_email(body: schemas.EmailSendRequest,
     drain worker (POST /admin/outbox/drain, or scripts/drain_outbox.py)
     delivers it via Resend with retry + dead-lettering. Delivery is
     therefore never claimed here."""
+    # Recipient must be a user in the caller's tenant (audit M4): this
+    # endpoint must not be a general-purpose mail cannon.
+    recipient = db.query(models.User).filter(
+        models.User.email == body.email.strip().lower(),
+        models.User.tenant_id == user.tenant_id).first()
+    if not recipient:
+        raise HTTPException(422, "Recipient is not a user in this tenant")
+    db.add(models.AuditLog(tenant_id=user.tenant_id, actor_id=user.id,
+                           actor_email=user.email, action="notification.send_email",
+                           resource_type="user", resource_id=recipient.id,
+                           details=f"Email queued: {body.title}"))
     row = _service.send_email_via_outbox(
         db, tenant_id=user.tenant_id, email=body.email,
         event_type=body.event_type, title=body.title, body=body.body,
@@ -73,9 +97,15 @@ def send_email(body: schemas.EmailSendRequest,
 
 @router.post("/send-whatsapp")
 def send_whatsapp(body: schemas.WhatsappSendRequest,
+                  db: Session = Depends(get_db),
                   user: CurrentUser = Depends(require_permission("notifications:manage"))):
     msg = _service.send_whatsapp(body.phone, body.event_type, body.title, body.body,
                                  consent=body.consent, verified=body.verified)
+    db.add(models.AuditLog(tenant_id=user.tenant_id, actor_id=user.id,
+                           actor_email=user.email, action="notification.send_whatsapp",
+                           resource_type="notification", resource_id=None,
+                           details=f"WhatsApp attempt status={msg.status}: {body.title}"))
+    db.commit()
     return {"status": msg.status, "channel": msg.channel, "detail": msg.detail}
 
 @router.post("/whatsapp/webhook-verify")

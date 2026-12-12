@@ -116,6 +116,11 @@ class MfaVerifyRequest(BaseModel):
     recovery_code: str | None = None
 
 
+class MfaSetupRequest(BaseModel):
+    password: str
+    totp_code: str | None = None
+
+
 class MfaVerifySetupRequest(BaseModel):
     totp_code: str
 
@@ -518,7 +523,6 @@ class UploadSessionOut(BaseModel):
     declared_sha256: str
     declared_mime_type: str
     status: str
-    storage_key: str
     received_size_bytes: int | None = None
     received_sha256: str | None = None
     received_mime_type: str | None = None

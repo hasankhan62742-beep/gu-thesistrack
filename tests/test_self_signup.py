@@ -121,6 +121,15 @@ def test_duplicate_verified_email_generic_error(env):
 def test_unverified_reregister_resends_code(env):
     client, db, sent = env
     assert _register(client).status_code == 200
+    # Immediate re-register is inside the 60s cooldown (audit H7):
+    # same success shape, but no second email is sent.
+    assert _register(client).status_code == 200
+    assert len(sent) == 1
+    # After the cooldown a fresh code is issued.
+    user = _user(db)
+    user.verification_last_sent_at = (
+        datetime.now(timezone.utc) - timedelta(seconds=61))
+    db.commit()
     assert _register(client).status_code == 200
     assert len(sent) == 2  # fresh code issued
     # Only one account exists.

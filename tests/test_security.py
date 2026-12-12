@@ -350,7 +350,7 @@ def test_mfa_enrolment_flow_for_admin():
     assert r.json()["mfa_setup_required"] is True
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
     # Setup returns secret + otpauth URL + recovery codes exactly once.
-    r = client.post("/api/v1/auth/mfa/setup", headers=h)
+    r = client.post("/api/v1/auth/mfa/setup", headers=h, json={"password": "AdminPass123"})
     assert r.status_code == 200, r.text
     setup = r.json()
     assert setup["otpauth_url"].startswith("otpauth://totp/")

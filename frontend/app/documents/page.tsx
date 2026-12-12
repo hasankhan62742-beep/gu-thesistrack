@@ -60,7 +60,7 @@ export default function DocumentsPage() {
       setBusy(false);
       if (!r.ok) { setError(r.error ?? "Upload failed."); return; }
       await store.syncLiveData();
-      setMsg(`“${name.trim()}” uploaded to private storage for ${c.caseRef}. Downloads use short-lived signed URLs only.`);
+      setMsg(`“${name.trim()}” uploaded for ${c.caseRef}. Downloads use short-lived signed URLs only.`);
       setName(""); setFile(null); setFileName(""); setFileType(""); setSizeKb(0);
       return;
     }
@@ -82,7 +82,7 @@ export default function DocumentsPage() {
   return (
     <Shell>
       <h1 className="text-[28px] leading-tight font-bold text-navy-900">Document Center</h1>
-      <p className="mt-1 text-sm text-muted">{isLiveBackend ? "Uploads go to private storage (PDF / DOCX only, 25 MB limit, content-verified server-side). Downloads use short-lived signed URLs only." : "Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode."}</p>
+      <p className="mt-1 text-sm text-muted">{isLiveBackend ? "Uploads are content-verified server-side (PDF / DOCX only, 25 MB limit). Private file storage is not configured yet in this pilot, so uploads will be refused until it is. Downloads use short-lived signed URLs only." : "Upload metadata + versioning, persisted in this browser (localStorage). PDF / DOCX only, 10 MB limit. Files themselves are not stored in demo mode."}</p>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Card>

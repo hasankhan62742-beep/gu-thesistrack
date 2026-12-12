@@ -5,7 +5,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { pushToast } from "./toast";
-import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
+import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, hasValidAccessToken, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
 import { STAGES, COMPLIANCE_RULES, type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule } from "./catalog";
 export interface DemoAccount { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string }
 
@@ -177,7 +177,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           // Live mode: restore ONLY the session identity (and only with a
           // JWT present). Collections always start empty and are refilled
           // from the API — demo/local rows can never leak into live mode.
-          if (window.sessionStorage.getItem("tt_token") && parsed.user) {
+          // Audit Round 2: an expired access token with no refresh
+          // token must not restore a signed-in-looking shell.
+          const hasSession = hasValidAccessToken()
+            || Boolean(window.sessionStorage.getItem("tt_refresh_token"));
+          if (hasSession && parsed.user) {
             setState({ ...initialState(), user: parsed.user, tenantId: parsed.tenantId, live: true });
             void apiRef.current?.syncLiveData();
           }

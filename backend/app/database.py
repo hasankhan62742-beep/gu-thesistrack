@@ -19,6 +19,11 @@ DATABASE_URL = os.environ.get(
 # requirements.txt) so a pasted Supabase DSN works verbatim.
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgresql://"):]
+if os.environ.get("ENVIRONMENT", "development").lower() == "production" \
+        and not DATABASE_URL.startswith("postgres"):
+    raise RuntimeError(
+        "DATABASE_URL must be a PostgreSQL DSN in production "
+        "(refusing to fall back to local SQLite)")
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 
 engine = create_engine(DATABASE_URL, connect_args=_connect_args)

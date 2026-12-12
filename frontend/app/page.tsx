@@ -67,7 +67,7 @@ export default function LandingPage() {
               { icon: ShieldCheck, title: "Compliance assistant", text: "Runs the 10 configurable BASR rules (GU-BASR/109/26) on real pasted text: abstract, keywords, committee, tense, references, citations. Informational score only; a human verifies." },
               { icon: Fingerprint, title: "Research integrity", text: "Parses bibliographies for real: DOI extraction, duplicate references, missing fields, uncited entries and in-text citations with no matching reference." },
               { icon: FileText, title: "Documents & submissions", text: "Versioned document metadata, synopsis / thesis submission forms that move the case stage and notify the supervisor." },
-              { icon: Bell, title: "Notifications & escalation", text: "In-app notifications with configurable escalation thresholds. Email and WhatsApp sends are not configured yet in this pilot — in-app notifications only." },
+              { icon: Bell, title: "Notifications & escalation", text: "In-app notifications with configurable escalation thresholds. Email is configured for account verification codes; notification email and WhatsApp sends are not enabled yet — in-app notifications only." },
               { icon: BarChart3, title: "Analytics & audit", text: "Pipeline funnel, department comparison and stage timing computed live from your institution's data — plus a full audit log of every action." },
             ].map((f) => (
               <div key={f.title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -98,10 +98,10 @@ export default function LandingPage() {
           <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#B95A0E]" /> Honest limits of this pilot</h2>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
             <li>Real login is live (JWT, role-based access, audit log). Students and teachers create their own account with an email verification code; roles are granted by the university admin.</li>
-            <li>WhatsApp, email notifications and Turnitin are NOT configured yet. WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
+            <li>WhatsApp, notification email and Turnitin are NOT configured yet (email verification codes do work). WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
             <li>The live backend and database are connected (pilot). The system is a prototype proposed for Ghazi University — it is not yet an official university system.</li>
             <li>Document uploads are built, but private file storage is not configured yet in this pilot.</li>
-            <li>The pilot database starts empty: 4 faculties and 27 departments are configured, with no student records yet.</li>
+            <li>4 faculties and 27 departments are configured. Create your account with an emailed verification code; roles are granted by the admin.</li>
           </ul>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link href="/login" className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white">Open ThesisTrack</Link>
@@ -112,7 +112,7 @@ export default function LandingPage() {
         </section>
       </main>
       <footer className="border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-muted">
-        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database, no student records yet. BASR rules source: GU-BASR/109/26 (19 Nov 2026).
+        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database. BASR rules source: GU-BASR/109/26 (19 Nov 2026).
       </footer>
     </div>
   );

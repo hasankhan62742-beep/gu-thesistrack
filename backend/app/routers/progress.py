@@ -18,23 +18,35 @@ router = APIRouter(prefix="/progress-reports", tags=["progress-reports"])
 
 
 def _visible_case_ids(db: Session, user: CurrentUser) -> list[str] | None:
-    """Case ids the caller may see, or None for 'all in tenant'."""
+    """Case ids the caller may see, or None for 'all in tenant'.
+
+    Default-deny (audit H2): only staff with cases:read see the whole
+    tenant; everyone else sees own/assigned cases only; no-role and
+    unassigned users see nothing."""
+    if has_permission(user, "cases:read"):
+        return None
+    allowed: set[str] = set()
     if "student" in user.roles:
         sid = user.student_id or resolve_student_id(db, user)
-        if not sid:
-            return []
-        return [c.id for c in db.query(models.ResearchCase.id).filter(
-            models.ResearchCase.tenant_id == user.tenant_id,
-            models.ResearchCase.student_id == sid).all()]
-    if "supervisor" in user.roles and "coordinator" not in user.roles \
-            and "university_admin" not in user.roles and "super_admin" not in user.roles:
+        if sid:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.student_id == sid).all()}
+    if "supervisor" in user.roles:
         sup_id = resolve_supervisor_id(db, user)
-        if not sup_id:
-            return []
-        return [c.id for c in db.query(models.ResearchCase.id).filter(
-            models.ResearchCase.tenant_id == user.tenant_id,
-            models.ResearchCase.supervisor_id == sup_id).all()]
-    return None  # staff / admin roles: whole tenant
+        if sup_id:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.supervisor_id == sup_id).all()}
+    if "co_supervisor" in user.roles:
+        row = db.query(models.CoSupervisor).filter(
+            models.CoSupervisor.user_id == user.id,
+            models.CoSupervisor.tenant_id == user.tenant_id).first()
+        if row:
+            allowed |= {c.id for c in db.query(models.ResearchCase.id).filter(
+                models.ResearchCase.tenant_id == user.tenant_id,
+                models.ResearchCase.co_supervisor_id == row.id).all()}
+    return sorted(allowed)
 
 
 def _out(r: models.ProgressReport) -> schemas.ProgressReportOut:
@@ -87,8 +99,9 @@ def get_report(report_id: str, db: Session = Depends(get_db),
 def create_report(body: schemas.ProgressReportCreate, db: Session = Depends(get_db),
                   user: CurrentUser = Depends(get_current_user)):
     case = _get_case(db, user, body.case_id)
-    if "student" in user.roles and case.student_id != (user.student_id or resolve_student_id(db, user)):
-        raise HTTPException(403, "Students may report only on their own cases")
+    if not ({"student", "supervisor", "co_supervisor", "coordinator",
+             "university_admin", "super_admin"} & set(user.roles)):
+        raise HTTPException(403, "You may not submit progress reports")
     r = models.ProgressReport(tenant_id=user.tenant_id, case_id=case.id,
                               period_label=body.period_label, submitted_by=user.id,
                               content=body.content, status="submitted")

@@ -128,7 +128,7 @@ export default function DocsPage() {
           <CardHeader title="Security checklist" sub="What is done in this pilot build — and what is still required for production" />
           <ul className="divide-y divide-slate-100 px-5">
             {[
-              { item: "Real JWT login with role-based access", done: true, note: "Live login against the FastAPI backend; the demo password exists only in local demo mode." },
+              { item: "Real JWT login with role-based access", done: true, note: "Live login against the FastAPI backend with email verification codes." },
               { item: "Role + tenant scoping enforced in the store", done: true, note: "Students see only their own cases; examiners only assigned cases; tenants are isolated. Denied actions are audit-logged." },
               { item: "No secrets in frontend code", done: true, note: "No API keys, tokens or credentials are hard-coded. The only env var is NEXT_PUBLIC_API_URL." },
               { item: "No real student records", done: true, note: "Pilot database starts empty — faculties and departments only." },

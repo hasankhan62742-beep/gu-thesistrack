@@ -56,6 +56,8 @@ def user_from_bearer(request) -> CurrentUser | None:
         if not header.startswith("Bearer "):
             return None
         payload = decode_token(header[len("Bearer "):].strip())
+        if payload.get("purpose") == "mfa" or payload.get("type") not in (None, "access"):
+            return None  # MFA challenge token: no RLS context (audit C1)
         return CurrentUser(
             id=str(payload["sub"]), email=payload["email"],
             tenant_id=str(payload["tenant_id"]),

@@ -109,7 +109,7 @@ export interface MeetingOut { id: string; case_id: string; supervisor_id: string
 export interface TicketOut { id: string; ticket_ref: string; user_id: string; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
 export interface NotificationRow { id: string; user_id: string; case_id: string | null; event_type: string; channel: string; title: string; body: string; status: string; read_at: string | null; created_at: string | null; }
 export interface DocumentOut { id: string; case_id: string; category: string; file_name: string; mime_type: string; file_size_bytes: number; status: string; version: number; uploaded_by: string; uploaded_at: string; }
-export interface UploadSessionOut { id: string; case_id: string; category: string; file_name: string; declared_size_bytes: number; declared_sha256: string; declared_mime_type: string; status: string; storage_key: string; received_size_bytes: number | null; received_sha256: string | null; received_mime_type: string | null; verification_errors: string | null; document_id: string | null; expires_at: string; created_at: string; }
+export interface UploadSessionOut { id: string; case_id: string; category: string; file_name: string; declared_size_bytes: number; declared_sha256: string; declared_mime_type: string; status: string; received_size_bytes: number | null; received_sha256: string | null; received_mime_type: string | null; verification_errors: string | null; document_id: string | null; expires_at: string; created_at: string; }
 export interface CapabilityAction { action: string; allowed: boolean; reason: string | null; }
 export interface CaseCapabilities { case_id: string; case_ref: string; current_status: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
 export interface BasrDecisionCapabilities { decision_id: string; case_id: string; decision_type: string; allowedActions: string[]; blockedActions: { action: string; reason: string | null }[]; actions: CapabilityAction[]; }
@@ -125,18 +125,54 @@ export function decodeJwtPayload(token: string): Record<string, unknown> {
   } catch { return {}; }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+let refreshing: Promise<boolean> | null = null;
+
+/** Audit Round 2: access tokens live 15 minutes. On a 401 (outside the
+ *  auth endpoints themselves) rotate the refresh token once and retry,
+ *  instead of leaving a signed-in-looking shell with dead data. */
+async function tryRefresh(): Promise<boolean> {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const refreshToken = window.sessionStorage.getItem("tt_refresh_token");
+      if (!refreshToken) return false;
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) { clearTokens(); return false; }
+      storeTokens((await res.json()) as TokenResponse);
+      return true;
+    } catch { return false; } finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   if (!isLiveBackend) throw new Error("Live backend not configured — set NEXT_PUBLIC_API_URL to connect to the FastAPI backend. Demo mode uses local data.");
   const token = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_token") : null;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) },
   });
+  if (res.status === 401 && !retried && !path.startsWith("/auth/")
+      && typeof window !== "undefined" && window.sessionStorage.getItem("tt_refresh_token")) {
+    if (await tryRefresh()) return request<T>(path, init, true);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ detail: res.statusText }));
     throw new ApiError(res.status, body.detail ?? res.statusText);
   }
   return res.json() as Promise<T>;
+}
+
+/** True when the stored access token exists and has not expired. */
+export function hasValidAccessToken(): boolean {
+  if (typeof window === "undefined") return false;
+  const token = window.sessionStorage.getItem("tt_token");
+  if (!token) return false;
+  const exp = decodeJwtPayload(token).exp;
+  return typeof exp === "number" && exp * 1000 > Date.now();
 }
 
 function storeTokens(token: TokenResponse): void {
@@ -384,7 +420,7 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "tickets", method: "GET", path: "/api/v1/support-tickets", description: "List support tickets (tenant-scoped; students see their own)." },
   { group: "tickets", method: "POST", path: "/api/v1/support-tickets", description: "Open a support ticket." },
   { group: "notifications", method: "POST", path: "/api/v1/notifications/send-in-app", description: "Send an in-app notification." },
-  { group: "notifications", method: "POST", path: "/api/v1/notifications/send-whatsapp", description: "Send a WhatsApp notification — DEMO stub in the backend; WhatsApp is NOT configured." },
+  { group: "notifications", method: "POST", path: "/api/v1/notifications/send-whatsapp", description: "Send a WhatsApp notification — WhatsApp is not configured yet; nothing is sent." },
   { group: "notifications", method: "POST", path: "/api/v1/notifications/whatsapp/webhook-verify", description: "Verify the WhatsApp webhook (Meta verification)." },
   { group: "analytics", method: "GET", path: "/api/v1/analytics/overview", description: "Pipeline overview metrics." },
   { group: "audit", method: "GET", path: "/api/v1/audit/logs", description: "List audit log entries." },

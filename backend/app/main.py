@@ -5,7 +5,11 @@ Docs: /docs (Swagger) and /redoc — see docs/openapi.yaml for the summary.
 """
 from __future__ import annotations
 
-from fastapi import FastAPI
+import os
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -28,9 +32,13 @@ from .routers.auth import limiter as auth_limiter
 app = FastAPI(
     title="GU ThesisTrack API",
     description="Research Lifecycle & Thesis Governance SaaS — multi-tenant, RBAC, audited. "
-                "Demo data is fictional and DEMO-labelled; Turnitin/WhatsApp/email are "
-                "adapter stubs in DEMO mode unless configured.",
+                "Pilot build with live database. Email is configured for account "
+                "verification; WhatsApp and Turnitin are not configured yet.",
     version="0.1.0",
+    # Audit L1: no public API docs/schema in production.
+    docs_url=None if os.environ.get("ENVIRONMENT", "").lower() == "production" else "/docs",
+    redoc_url=None if os.environ.get("ENVIRONMENT", "").lower() == "production" else "/redoc",
+    openapi_url=None if os.environ.get("ENVIRONMENT", "").lower() == "production" else "/openapi.json",
 )
 # Rate limiting (slowapi, in-memory, per-process): the login endpoint is
 # capped at 5 attempts/minute per client IP. The handler below turns a
@@ -39,6 +47,16 @@ app.state.limiter = auth_limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # Layer 1 perimeter: never leak stack traces / internals on unhandled errors.
 app.add_exception_handler(Exception, generic_exception_handler)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """422 without echoing submitted values (audit M8): FastAPI's default
+    includes the offending `input`, which reflects passwords back into
+    responses/logs. Keep loc/msg/type only."""
+    errors = [{"loc": list(e.get("loc", [])), "msg": e.get("msg", ""),
+               "type": e.get("type", "")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
 app.add_middleware(JsonBodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
@@ -51,7 +69,9 @@ _CORS_ORIGINS = resolve_cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_CORS_ORIGINS,
-    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 for router in (auth.router, cases.router, workflows.router, basr.router,

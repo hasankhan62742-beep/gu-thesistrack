@@ -500,111 +500,111 @@ export const COMPLIANCE_RULES: ComplianceRule[] = [
     "id": "rule-BASR-01",
     "code": "BASR-01",
     "description": "Abstract is contextualised",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-02",
     "code": "BASR-02",
     "description": "Keywords present",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-03",
     "code": "BASR-03",
     "description": "Supervisory committee on title page",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-04",
     "code": "BASR-04",
     "description": "Future tense in abstract & methods",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-05",
     "code": "BASR-05",
     "description": "Capitalised title; italic scientific names",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-06",
     "code": "BASR-06",
     "description": "Contemporary references",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-07",
     "code": "BASR-07",
     "description": "Standard abstract layout",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-08",
     "code": "BASR-08",
     "description": "Single References heading",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-09",
     "code": "BASR-09",
     "description": "Supervisor verifies citations",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   },
   {
     "id": "rule-BASR-10",
     "code": "BASR-10",
     "description": "Departmental approval for 1.5-year exit pathway",
-    "effectiveFrom": "'2026-11-19'",
+    "effectiveFrom": "2026-11-19",
     "version": 1,
     "isActive": true,
     "isApproved": true,
-    "approvedBy": "'Director BASR",
-    "sourceRef": "demo"
+    "approvedBy": "Director BASR",
+    "sourceRef": "GU-BASR/109/26"
   }
 ];
 
