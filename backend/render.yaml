@@ -24,7 +24,7 @@ services:
       - key: EMAIL_PROVIDER
         value: resend
       - key: EMAIL_FROM
-        value: hello@abdulqadeerml.com
+        value: thesistrack@abdulqadeerml.com
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET_KEY

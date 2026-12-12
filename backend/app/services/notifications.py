@@ -83,7 +83,7 @@ class NotificationService:
             return self._record(event_type=event_type, channel="email", recipient=email,
                                 title=title, body=body, status="simulated",
                                 detail="DEMO: email provider not configured — message NOT sent.")
-        if EMAIL_PROVIDER == "resend":
+        if EMAIL_PROVIDER in ("resend", "brevo"):
             return self._send_email_resend(email, event_type, title, body)
         return self._record(event_type=event_type, channel="email", recipient=email,
                             title=title, body=body, status="failed",
@@ -98,7 +98,7 @@ class NotificationService:
         provider to be configured (EMAIL_PROVIDER=resend + RESEND_API_KEY
         + EMAIL_FROM); when it is not, the record says so honestly and
         delivery is never claimed."""
-        if EMAIL_PROVIDER == "resend":
+        if EMAIL_PROVIDER in ("resend", "brevo"):
             return self._send_email_resend(email, "auth_verification", subject, body)
         return self._record(event_type="auth_verification", channel="email",
                             recipient=email, title=subject, body=body,
@@ -118,6 +118,84 @@ class NotificationService:
                              dedup_key=dedup_key)
 
     def _send_email_resend(self, email: str, event_type: str, title: str, body: str) -> NotificationRecord:
+        """Send via configured providers in order, with automatic fallback.
+
+        Default order is Brevo first, Resend second (user decision
+        12 Dec 2026): Brevo's free tier is 300/day and keeps ThesisTrack
+        codes separate from the shared Resend quota (100/day, exhausted
+        12 Dec by outreach + other projects). Override with
+        EMAIL_PROVIDER_ORDER="resend,brevo". A provider without its API
+        key is skipped; if none is configured the failure is reported
+        honestly. Applies to auth codes, password reset, and the outbox
+        drain (all call this method). Keys/codes are never logged.
+        Sender shows as "GU ThesisTrack" on both providers."""
+        order = [x.strip().lower() for x in
+                 os.environ.get("EMAIL_PROVIDER_ORDER", "brevo,resend").split(",")
+                 if x.strip().lower() in ("brevo", "resend")]
+        if not order:
+            order = ["brevo", "resend"]
+        attempts: list[NotificationRecord] = []
+        for provider in order:
+            if provider == "brevo" and not os.environ.get("BREVO_API_KEY", ""):
+                continue
+            if provider == "resend" and not os.environ.get("RESEND_API_KEY", ""):
+                continue
+            rec = (self._send_via_brevo(email, event_type, title, body)
+                   if provider == "brevo"
+                   else self._send_via_resend(email, event_type, title, body))
+            if rec.status == "sent":
+                if attempts:
+                    rec.detail = (f"Sent via {provider.capitalize()} fallback after "
+                                  + "; ".join(a.detail[:100] for a in attempts)
+                                  + "; provider id recorded.")
+                return rec
+            attempts.append(rec)
+        if not attempts:
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail="No email provider configured (BREVO_API_KEY / RESEND_API_KEY missing) — message NOT sent.")
+        if len(attempts) == 1:
+            return attempts[0]
+        return self._record(event_type=event_type, channel="email", recipient=email,
+                            title=title, body=body, status="failed",
+                            detail=" | ".join(a.detail[:150] for a in attempts))
+
+    def _send_via_brevo(self, email: str, event_type: str, title: str, body: str) -> NotificationRecord:
+        """Real send via the Brevo transactional API. Requires
+        BREVO_API_KEY and a Brevo-verified sender domain for EMAIL_FROM."""
+        import httpx
+
+        api_key = os.environ.get("BREVO_API_KEY", "")
+        sender = os.environ.get("EMAIL_FROM", "") or "thesistrack@abdulqadeerml.com"
+        if not api_key:
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail="Brevo not configured: BREVO_API_KEY missing — message NOT sent.")
+        try:
+            resp = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={"api-key": api_key, "Content-Type": "application/json",
+                         "Accept": "application/json"},
+                json={"sender": {"name": "GU ThesisTrack", "email": sender},
+                      "to": [{"email": email}], "subject": title,
+                      "textContent": body},
+                timeout=30,
+            )
+            data = resp.json() if resp.content else {}
+            if resp.status_code in (200, 201) and data.get("messageId"):
+                return self._record(event_type=event_type, channel="email", recipient=email,
+                                    title=title, body=body, status="sent",
+                                    external_id=str(data["messageId"]),
+                                    detail="Sent via Brevo; provider id recorded.")
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail=f"Brevo rejected the send (HTTP {resp.status_code}): {str(data)[:200]}")
+        except Exception as exc:  # network / timeout — never claim a send
+            return self._record(event_type=event_type, channel="email", recipient=email,
+                                title=title, body=body, status="failed",
+                                detail=f"Brevo request failed: {exc!r}"[:300])
+
+    def _send_via_resend(self, email: str, event_type: str, title: str, body: str) -> NotificationRecord:
         """Real send via the Resend API. Requires RESEND_API_KEY + EMAIL_FROM
         (a verified sender on the Resend account). Never claims delivery
         the provider did not confirm: the provider message id is recorded."""
@@ -134,7 +212,8 @@ class NotificationService:
                 "https://api.resend.com/emails",
                 headers={"Authorization": f"Bearer {api_key}",
                          "Content-Type": "application/json"},
-                json={"from": sender, "to": [email], "subject": title, "text": body},
+                json={"from": sender if "<" in sender else f"GU ThesisTrack <{sender}>",
+                      "to": [email], "subject": title, "text": body},
                 timeout=30,
             )
             data = resp.json() if resp.content else {}

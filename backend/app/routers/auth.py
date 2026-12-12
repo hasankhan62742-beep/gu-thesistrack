@@ -158,11 +158,12 @@ def _send_verification_email(email: str, code: str) -> None:
         f"This code expires in {VERIFICATION_CODE_TTL_MINUTES} minutes. "
         "Enter it on the verification screen to finish creating your account.\n\n"
         "If you did not create a GU ThesisTrack account, you can ignore this email.\n\n"
+        "— GU ThesisTrack team\n"
         "GU ThesisTrack — Research Lifecycle & Thesis Governance\n"
         "Prototype — Proposed for Ghazi University"
     )
     record = NotificationService().send_transactional_email(
-        email, "Your GU ThesisTrack verification code", body)
+        email, "GU ThesisTrack \u2014 your verification code", body)
     if record.status != "sent":
         logger.error("Verification email to %s NOT sent: %s", email, record.detail)
 
@@ -205,11 +206,12 @@ def _send_reset_email(email: str, code: str) -> None:
         "Enter it on the password reset screen to choose a new password.\n\n"
         "If you did not request a password reset, you can ignore this "
         "email — your password will not change.\n\n"
+        "— GU ThesisTrack team\n"
         "GU ThesisTrack — Research Lifecycle & Thesis Governance\n"
         "Prototype — Proposed for Ghazi University"
     )
     record = NotificationService().send_transactional_email(
-        email, "Your GU ThesisTrack password reset code", body)
+        email, "GU ThesisTrack \u2014 password reset code", body)
     if record.status != "sent":
         logger.error("Password reset email to %s NOT sent: %s", email, record.detail)
 

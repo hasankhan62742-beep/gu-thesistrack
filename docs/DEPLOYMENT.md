@@ -98,3 +98,23 @@ lookup matched zero rows. Fix, in order:
 Rollback if login breaks again: reset the postgres role password in
 the SQL Editor, point DATABASE_URL back to
 `postgres.vezslvrrsrpcqruizwhk` with it, redeploy, verify login.
+
+## 9. Brevo primary email, Resend fallback (12 Dec 2026)
+Resend's free quota (100/day, shared with outreach + other projects)
+exhausted on 12 Dec 2026 and signup verification codes silently
+failed. ThesisTrack email now sends via Brevo first (300/day free,
+separate quota) and falls back to Resend automatically on any
+failure; override with `EMAIL_PROVIDER_ORDER="resend,brevo"`. A
+provider without its API key is skipped. Applies to auth codes,
+password reset, and outbox-drained notification email. Sender shows
+as "GU ThesisTrack" <thesistrack@abdulqadeerml.com> on both providers.
+To enable Brevo:
+1. Create the Brevo account and verify the sender domain
+   `abdulqadeerml.com` in Brevo (add the DKIM/SPF DNS records Brevo
+   shows, in Cloudflare) — Brevo will not send from
+   `thesistrack@abdulqadeerml.com` until the domain is verified there.
+2. Set `BREVO_API_KEY` on the Render service (dashboard only, never
+   in the repo or chat) and `EMAIL_FROM=thesistrack@abdulqadeerml.com`
+   (update it if it still says hello@; code works either way).
+3. Verify with one test signup code; the send detail records which
+   provider delivered (and "fallback" when the second was used).
