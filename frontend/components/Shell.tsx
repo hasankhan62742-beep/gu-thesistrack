@@ -126,6 +126,17 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     if (!store.user) router.replace("/login");
   }, [store.user, router]);
 
+  // Profile picture/designation for the top bar: populated at login and
+  // after a profile save; after a page reload the avatar is missing
+  // (never persisted), so fetch identity once from /auth/me.
+  const identityFetched = useRef(false);
+  useEffect(() => {
+    if (isLiveBackend && store.user && store.user.avatarUrl === undefined && !identityFetched.current) {
+      identityFetched.current = true;
+      void store.refreshIdentity();
+    }
+  }, [store]);
+
   useEffect(() => {
     const close = (e: MouseEvent) => { if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false); };
     document.addEventListener("mousedown", close);
@@ -290,17 +301,44 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {/* Static on mobile so the dropdown anchors to the full-width
                 sticky header (never off-screen); relative from sm up. */}
             <div className="sm:relative" ref={profileRef}>
-              <button onClick={() => setProfileOpen(!profileOpen)} className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 text-[11px] font-bold text-white">{store.user.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>
-                <span className="hidden lg:inline">{store.user.name}</span>
-                <ChevronDown className="h-3.5 w-3.5 text-muted" />
+              <button onClick={() => setProfileOpen(!profileOpen)} className="flex shrink-0 items-center gap-2 rounded-lg border border-line px-2 py-1 text-xs font-medium text-ink hover:bg-paper" aria-label="Profile menu">
+                {/* Identity: profile picture with the designation (or role)
+                    blinking in GU orange directly below it, on every page. */}
+                <span className="flex flex-col items-center gap-0.5">
+                  {store.user.avatarUrl ? (
+                    // Avatar is a data URL from the API — plain img, no optimizer.
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={store.user.avatarUrl} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-gold" />
+                  ) : (
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-700 text-xs font-bold text-white ring-2 ring-gold">{store.user.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+                  )}
+                  <span className="motion-safe:identity-blink max-w-[84px] truncate rounded-full bg-gold px-1.5 py-px text-[10px] font-bold leading-tight text-navy-950">
+                    {store.user.designation || store.user.roleLabel}
+                  </span>
+                </span>
+                <span className="hidden text-left lg:block">
+                  <span className="block max-w-[140px] truncate text-[13px] font-semibold leading-tight">{store.user.name}</span>
+                  <span className="block text-[11px] leading-tight text-muted">{store.user.roleLabel}</span>
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
               </button>
               {profileOpen ? (
                 <div className="absolute inset-x-4 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-white shadow-lg sm:inset-x-auto sm:right-0 sm:w-64 sm:max-w-[calc(100vw-2rem)]">
                   <div className="border-b border-line px-4 py-3">
-                    <p className="text-sm font-semibold text-ink">{store.user.name}</p>
-                    <p className="text-xs text-muted">{store.user.email}</p>
-                    <p className="mt-1 text-xs text-muted">{store.user.roleLabel} · {store.live ? "Live tenant" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}</p>
+                    <div className="flex items-center gap-3">
+                      {store.user.avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={store.user.avatarUrl} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-gold" />
+                      ) : (
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-sm font-bold text-white ring-2 ring-gold">{store.user.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">{store.user.name}</p>
+                        <p className="truncate text-xs text-muted">{store.user.email}</p>
+                        <p className="motion-safe:identity-blink mt-1 inline-block max-w-full truncate rounded-full bg-gold px-1.5 py-px text-[10px] font-bold leading-tight text-navy-950">{store.user.designation || store.user.roleLabel}</p>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs text-muted">{store.user.roleLabel} · {store.live ? "Live tenant" : store.tenantId === "gu-tenant-001" ? "Ghazi University" : "Demo University — North Campus (fictional)"}</p>
                     {isLiveBackend ? (
                       <p className="mt-1 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">LIVE AUTH — real JWT session</p>
                     ) : (

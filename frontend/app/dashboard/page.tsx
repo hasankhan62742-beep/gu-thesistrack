@@ -35,11 +35,23 @@ export default function DashboardPage() {
 
   return (
     <Shell>
-      <div className="mb-6">
-        <h1 className="text-[28px] leading-tight font-bold text-navy-900">Welcome, {store.user?.name}</h1>
-        <p className="mt-1 text-sm text-muted">
-          {roleLabel} dashboard · {tenantName} · {store.live ? "All figures below are computed from the live API — an empty production database shows zeros, never fabricated numbers." : "All figures below are computed from your data — nothing is fabricated."}
-        </p>
+      <div className="mb-6 flex items-center gap-4">
+        {store.user?.avatarUrl ? (
+          // Avatar is a data URL from the API — plain img, no optimizer.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={store.user.avatarUrl} alt="" className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-gold" />
+        ) : (
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-lg font-bold text-white ring-2 ring-gold">{(store.user?.name ?? "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+        )}
+        <div className="min-w-0">
+          <h1 className="truncate text-[28px] leading-tight font-bold text-navy-900">Welcome, {store.user?.name}</h1>
+          <p className="motion-safe:identity-blink mt-1 inline-block max-w-full truncate rounded-full bg-gold px-2 py-0.5 text-[11px] font-bold leading-tight text-navy-950">
+            {store.user?.designation || roleLabel}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            {roleLabel} dashboard · {tenantName} · {store.live ? "All figures below are computed from the live API — an empty production database shows zeros, never fabricated numbers." : "All figures below are computed from your data — nothing is fabricated."}
+          </p>
+        </div>
       </div>
 
       {/* Demo mode, nothing loaded yet: explicit opt-in, never automatic. */}

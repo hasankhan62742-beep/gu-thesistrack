@@ -131,6 +131,8 @@ export default function ProfilePage() {
         avatar_data_url: avatar,
       });
       setFullName(me.full_name ?? fullName);
+      // Top bar picture/designation update immediately, no re-login.
+      void store.refreshIdentity(me);
       setSaved(true);
     } catch (err) {
       setError(errorMessage(err, "Could not save your profile. Try again."));

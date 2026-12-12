@@ -5,13 +5,19 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { pushToast } from "./toast";
-import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse } from "./api-client";
+import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
 import { STAGES, COMPLIANCE_RULES, type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule } from "./catalog";
 export interface DemoAccount { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string }
 
 export const STORE_KEY = "gu-thesistrack-v1";
 
-export interface SessionUser { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string; }
+export interface SessionUser { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string;
+  /** Profile picture data URL from /auth/me. undefined = not fetched yet
+   *  (e.g. after a page reload — it is never persisted to localStorage);
+   *  null = fetched, user has no picture (initials fallback shows). */
+  avatarUrl?: string | null;
+  /** Teacher/staff designation (ohda) from the profile, if set. */
+  designation?: string; }
 export interface AppDocument { id: string; caseId: string; caseRef: string; name: string; category: string; fileType: string; sizeKb: number; version: number; status: "pending_review" | "approved" | "revision_requested"; uploadedBy: string; uploadedAt: string; }
 export interface Submission { id: string; caseId: string; caseRef: string; kind: "synopsis" | "thesis_draft" | "final_thesis"; title: string; submittedBy: string; submittedAt: string; status: "submitted" | "under_review" | "approved" | "revision_requested"; reviewer?: string; reviewNote?: string; reviewedAt?: string; documentVersion?: number; }
 export interface ProgressReport { id: string; caseId: string; caseRef: string; period: string; literature: number; methodology: number; data: number; analysis: number; writing: number; supervisorFeedback?: string; meetingDate?: string; createdBy: string; createdAt: string; content?: string; }
@@ -119,6 +125,9 @@ interface StoreApi extends StoreState {
   verifyMfaLive: (mfaToken: string, totpCode: string, email: string) => Promise<{ ok: boolean; error?: string }>;
   /** Pull cases/notifications/progress/meetings/tickets/documents from the API. */
   syncLiveData: () => Promise<void>;
+  /** Refresh top-bar identity (name, avatar, designation) from /auth/me.
+   *  Pass the payload returned by a profile save to update instantly. */
+  refreshIdentity: (me?: UserMe) => Promise<void>;
   /** Upload a real file to the API (live mode only). Returns the server verdict. */
   uploadDocumentLive: (file: File, caseId: string, category: string) => Promise<{ ok: boolean; error?: string }>;
   /** Explicit opt-in (demo mode only): load the fictional seed. Never automatic. */
@@ -186,7 +195,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       if (isLiveBackend) {
         // Persist only who is signed in; live records stay in memory.
-        localStorage.setItem(STORE_KEY, JSON.stringify({ user: state.user, tenantId: state.tenantId, live: state.live }));
+        // Avatar data URLs can be ~400 KB — never persist them; the
+        // Shell refetches identity from /auth/me on mount instead.
+        const persistedUser = state.user ? { ...state.user, avatarUrl: undefined } : null;
+        localStorage.setItem(STORE_KEY, JSON.stringify({ user: persistedUser, tenantId: state.tenantId, live: state.live }));
       } else if (isDemoMode) {
         localStorage.setItem(STORE_KEY, JSON.stringify(state));
       }
@@ -213,6 +225,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         username: email.trim(), role, roleLabel: ROLE_LABELS[role] ?? role.replace(/_/g, " "),
         name, email: email.trim(),
         studentId: typeof claims.student_id === "string" ? claims.student_id : undefined,
+        avatarUrl: me?.profile?.avatar_data_url ?? null,
+        designation: me?.profile?.designation ?? undefined,
       };
       setState(() => pushAudit({ ...initialState(), user, tenantId: tok.tenant_id, live: true, demoLoaded: false },
         "login", `Live login as ${user.roleLabel} (${email.trim()}). Real JWT auth.`));
@@ -249,6 +263,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           return { ok: false, error: e instanceof Error ? e.message : "Two-factor verification failed." };
         }
+      },
+      refreshIdentity: async (me) => {
+        if (!isLiveBackend) return;
+        try {
+          const data = me ?? await apiClient.me();
+          setState((s) => {
+            if (!s.user) return s;
+            return {
+              ...s,
+              user: {
+                ...s.user,
+                name: data.full_name && data.full_name !== data.email ? data.full_name : s.user.name,
+                avatarUrl: data.profile?.avatar_data_url ?? null,
+                designation: data.profile?.designation ?? undefined,
+              },
+            };
+          });
+        } catch { /* best-effort: initials fallback stays */ }
       },
       syncLiveData: async () => {
         if (!isLiveBackend) return;
