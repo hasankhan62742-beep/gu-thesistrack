@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import Shell from "@/components/Shell";
+import IntakePanel from "@/components/IntakePanel";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
 import { DEPARTMENTS } from "@/lib/catalog";
 import { isDemoMode } from "@/lib/api-client";
@@ -67,11 +68,17 @@ export default function DashboardPage() {
         </Card>
       ) : null}
 
-      {/* Empty production database: honest empty state, not an error. */}
-      {store.live && cases.length === 0 ? (
+      {/* Intake: student starts their case / coordinator creates one. */}
+      {store.live ? <IntakePanel /> : null}
+
+      {/* Empty production database: honest empty state, not an error.
+          (Student/coordinator/admin see the intake panel instead.) */}
+      {store.live && cases.length === 0
+        && role !== "student" && role !== "coordinator"
+        && role !== "university_admin" && role !== "super_admin" ? (
         <Card className="mb-6 p-6">
           <p className="text-base font-semibold text-navy-900">No cases yet</p>
-          <p className="mt-1 text-sm text-muted">The live database is empty — no cases have been created in your tenant yet. Figures below show zeros until real cases exist.</p>
+          <p className="mt-1 text-sm text-muted">No cases have been created in your tenant yet. Figures below show zeros until real cases exist.</p>
         </Card>
       ) : null}
 
@@ -189,7 +196,7 @@ export default function DashboardPage() {
               </Card>
             );
           })}
-          {cases.length === 0 ? <Card className="p-5"><p className="text-sm text-muted">No case is assigned to your account in this tenant.</p></Card> : null}
+          {cases.length === 0 ? <Card className="p-5"><p className="text-sm text-muted">No case yet — use “Start my research case” above once your profile is complete.</p></Card> : null}
         </div>
       ) : null}
 

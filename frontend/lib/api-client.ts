@@ -98,7 +98,7 @@ export class ApiError extends Error {
     this.detail = detail;
   }
 }
-export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_stage_order: number; current_stage_name: string | null; stage_entered_at: string | null; current_status: string; progress_percent: number; is_demo: boolean; supervisor_id: string | null; research_area: string | null; student_name: string | null; registration_no: string | null; supervisor_name: string | null; department_id: string | null; department_name: string | null; basr_ref: string | null; }
+export interface CaseOut { id: string; case_ref: string; student_id: string; title: string; current_stage_id: string | null; current_stage_order: number; current_stage_name: string | null; stage_entered_at: string | null; current_status: string; progress_percent: number; is_demo: boolean; supervisor_id: string | null; co_supervisor_id: string | null; research_area: string | null; program_level: string | null; student_name: string | null; registration_no: string | null; supervisor_name: string | null; co_supervisor_name: string | null; department_id: string | null; department_name: string | null; basr_ref: string | null; }
 export interface CaseTransitionOut { case: CaseOut; from_stage_order: number; to_stage_order: number; action: string; message: string; }
 export interface CaseCommentOut { id: string; case_id: string; author_id: string; author_name: string | null; author_role: string | null; body: string; created_at: string | null; }
 export interface BasrDecisionOut { id: string; case_id: string; case_ref: string | null; meeting_id: string | null; meeting_ref: string | null; agenda_item_id: string | null; decision_type: string; decision_date: string; approval_ref: string | null; decision_maker: string; remarks: string | null; conditions: string | null; current_stage_order: number | null; current_status: string | null; }
@@ -106,7 +106,13 @@ export interface StageOut { order: number; name: string; sla_days: number; owner
 export interface ComplianceResult { rule_id: string; rule_description: string; result: "pass" | "warning" | "fail" | "not_applicable" | "not_configured"; evidence: string; explanation: string; recommendation: string; rule_version: number; }
 export interface ComplianceReport { results: ComplianceResult[]; score_percent: number; passed: number; failed: number; warnings: number; not_configured: number; score_note: string; }
 
-export interface UserMe { id: string; email: string; full_name: string; tenant_id: string; roles: string[]; is_active?: boolean; mfa_enabled?: boolean; mfa_setup_required?: boolean; profile: UserProfile; }
+export interface UserMe { id: string; email: string; full_name: string; tenant_id: string; roles: string[]; is_active?: boolean; mfa_enabled?: boolean; mfa_setup_required?: boolean; profile: UserProfile; intake?: IntakeStatus | null; }
+export interface StudentIntake { profile_complete: boolean; missing_fields: string[]; record_id: string | null; registration_no: string | null; department_id: string | null; department_name: string | null; semester: number | null; active_case_id: string | null; active_case_ref: string | null; }
+export interface SupervisorIntake { profile_complete: boolean; missing_fields: string[]; record_id: string | null; kind: string | null; designation: string | null; department_id: string | null; department_name: string | null; }
+export interface IntakeStatus { roles: string[]; student: StudentIntake | null; supervisor: SupervisorIntake | null; }
+export interface StudentRecord { id: string; user_id: string; name: string | null; email: string | null; registration_no: string; department_id: string | null; department_name: string | null; faculty_id: string | null; faculty_name: string | null; semester: number | null; program_level: string | null; status: string | null; case_id: string | null; case_ref: string | null; case_stage_order: number | null; case_stage_name: string | null; case_status: string | null; supervisor_name: string | null; }
+export interface SupervisorDirectoryEntry { id: string; user_id: string; name: string | null; kind: "supervisor" | "co_supervisor"; designation: string | null; department_id: string | null; department_name: string | null; }
+export interface CreateCaseBody { student_id?: string | null; title: string; research_area?: string | null; program_level?: string | null; supervisor_id?: string | null; co_supervisor_id?: string | null; override_duplicate_active?: boolean; }
 export interface ProgressReportOut { id: string; case_id: string; period_label: string; submitted_by: string; content: string; supervisor_feedback: string | null; status: string; submitted_at: string; }
 export interface MeetingOut { id: string; case_id: string; supervisor_id: string; meeting_date: string; mode: string; notes: string | null; next_action: string | null; }
 export interface TicketOut { id: string; ticket_ref: string; user_id: string; case_id: string | null; subject: string; description: string; status: string; priority: string; assigned_to: string | null; }
@@ -291,6 +297,23 @@ export const api = {
     });
   },
   listCases(page = 1, pageSize = 20): Promise<CaseOut[]> { return request<CaseOut[]>(`/research-cases?page=${page}&page_size=${pageSize}`); },
+  /** Intake status: profile completeness (missing fields named),
+   *  research record, active case. Syncs records server-side. */
+  intakeMe(): Promise<IntakeStatus> { return request<IntakeStatus>("/intake/me"); },
+  /** Live student records, role-scoped by the server. */
+  listStudents(): Promise<StudentRecord[]> { return request<StudentRecord[]>("/students"); },
+  /** Supervisor + co-supervisor directory for assignment dropdowns. */
+  listSupervisors(): Promise<SupervisorDirectoryEntry[]> { return request<SupervisorDirectoryEntry[]>("/supervisors"); },
+  /** Start a research case (student: own case; coordinator/admin:
+   *  any student record). Server enforces one active case. */
+  createCase(body: CreateCaseBody): Promise<CaseOut> {
+    return request<CaseOut>("/research-cases", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** Assign/change supervisor and/or co-supervisor (coordinator/HoD/
+   *  Dean/admin; omitted = unchanged, null = clear). */
+  assignSupervisor(caseId: string, body: { supervisor_id?: string | null; co_supervisor_id?: string | null }): Promise<CaseOut> {
+    return request<CaseOut>(`/research-cases/${caseId}/assign-supervisor`, { method: "POST", body: JSON.stringify(body) });
+  },
   getCase(id: string): Promise<CaseOut> { return request<CaseOut>(`/research-cases/${id}`); },
   listStages(): Promise<StageOut[]> { return request<StageOut[]>("/workflows/default/stages"); },
   listBasrQueue(): Promise<BasrQueueItem[]> { return request<BasrQueueItem[]>("/basr/queue"); },
@@ -427,7 +450,11 @@ export const API_ENDPOINT_GROUPS: { group: string; method: string; path: string;
   { group: "admin", method: "POST", path: "/api/v1/admin/outbox/drain", description: "Drain the outbox: deliver due messages via Resend (admin only; refuses while email is not live)." },
   { group: "admin", method: "POST", path: "/api/v1/admin/outbox/{id}/retry", description: "Re-queue a failed or dead-lettered outbox message (admin only)." },
   { group: "admin", method: "POST", path: "/api/v1/admin/upload-sessions/cleanup", description: "Expire stale staged-upload sessions (admin only)." },
-  { group: "research-cases", method: "POST", path: "/api/v1/research-cases", description: "Create a research case." },
+  { group: "intake", method: "GET", path: "/api/v1/intake/me", description: "Your intake status: profile completeness with missing fields named, research record, active case. Syncs records from a complete profile." },
+  { group: "intake", method: "GET", path: "/api/v1/students", description: "Live student records (role-scoped: admin/coordinator tenant-wide, HoD own department, Dean own faculty, supervisor own supervisees, student only self)." },
+  { group: "intake", method: "GET", path: "/api/v1/supervisors", description: "Supervisor + co-supervisor directory for assignment (authenticated, own tenant)." },
+  { group: "research-cases", method: "POST", path: "/api/v1/research-cases", description: "Start a research case at stage 1. Students create their own case from a complete profile; coordinator/admin create for any student record and may assign supervisors. One active case per student." },
+  { group: "research-cases", method: "POST", path: "/api/v1/research-cases/{case_id}/assign-supervisor", description: "Assign/change supervisor and co-supervisor (coordinator/HoD/Dean/admin; HoD department-scoped, Dean faculty-scoped). Audit-logged, parties notified in-app." },
   { group: "workflows", method: "GET", path: "/api/v1/workflows/default/stages", description: "The 28 default workflow stages." },
   { group: "workflows", method: "POST", path: "/api/v1/workflows/validate-transition", description: "Validate a stage transition (current stage, target stage, role)." },
   { group: "workflows", method: "GET", path: "/api/v1/workflows/cases/{case_ref}/timeline", description: "Stage timeline for a case." },

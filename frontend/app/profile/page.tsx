@@ -58,6 +58,7 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [intakeNote, setIntakeNote] = useState("");
   const [faculties, setFaculties] = useState<FacultyWithDepartments[]>([]);
   const [fullName, setFullName] = useState("");
   const [facultyId, setFacultyId] = useState("");
@@ -133,6 +134,22 @@ export default function ProfilePage() {
       setFullName(me.full_name ?? fullName);
       // Top bar picture/designation update immediately, no re-login.
       void store.refreshIdentity(me);
+      // Intake: tell the user exactly where their research record stands.
+      const stu = me.intake?.student;
+      const sup = me.intake?.supervisor;
+      if (stu) {
+        setIntakeNote(stu.profile_complete
+          ? stu.active_case_ref
+            ? `Your student record is ready and case ${stu.active_case_ref} is active.`
+            : "Your student record is ready — you can now start your research case from the dashboard."
+          : `To start a research case, still add: ${stu.missing_fields.join(", ")}.`);
+      } else if (sup) {
+        setIntakeNote(sup.profile_complete
+          ? "Your supervisor record is ready — coordinators can now assign you to cases."
+          : `To be assignable as a supervisor, still add: ${sup.missing_fields.join(", ")}.`);
+      } else {
+        setIntakeNote("");
+      }
       setSaved(true);
     } catch (err) {
       setError(errorMessage(err, "Could not save your profile. Try again."));
@@ -248,7 +265,8 @@ export default function ProfilePage() {
               {error ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
               {saved ? (
                 <p role="status" className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> Profile saved.
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>Profile saved.{intakeNote ? ` ${intakeNote}` : ""}</span>
                 </p>
               ) : null}
               <Btn type="submit" className="w-full justify-center" disabled={saving}>

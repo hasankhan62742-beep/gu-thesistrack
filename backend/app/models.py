@@ -219,9 +219,14 @@ class ResearchStudent(Base, _TenantMixin):
     id = Column(String(36), primary_key=True, default=_uuid)
     user_id = Column(String(36), ForeignKey("users.id"), unique=True, nullable=False)
     registration_no = Column(String(50), nullable=False)
-    program_id = Column(String(36), ForeignKey("programs.id"), nullable=False)
+    # Nullable since intake (migration 0010): the record is created from
+    # a complete profile before a program level is chosen; case creation
+    # find-or-creates the Program row and links it here.
+    program_id = Column(String(36), ForeignKey("programs.id"), nullable=True)
     session_id = Column(String(36), ForeignKey("academic_sessions.id"))
     department_id = Column(String(36), ForeignKey("departments.id"), nullable=False)
+    # Synced from the self-built profile (migration 0010).
+    semester = Column(Integer, nullable=True)
     enrollment_date = Column(Date)
     status = Column(String(30), default="active")  # active, on_leave, completed, withdrawn
     __table_args__ = (UniqueConstraint("tenant_id", "registration_no",
@@ -256,6 +261,8 @@ class ResearchCase(Base, _TenantMixin):
     title = Column(Text, nullable=False)
     title_urdu = Column(Text)
     research_area = Column(String(255))
+    # MS / MPhil / PhD, chosen at intake (migration 0010).
+    program_level = Column(String(20), nullable=True)
     current_stage_id = Column(String(36), ForeignKey("workflow_stages.id"))
     # Stored workflow position (migration 0009): the 1-28 stage order is
     # the source of truth; progress_percent is derived FROM it on every

@@ -24,8 +24,8 @@ from .security import (
 )
 from .routers import (
     admin, analytics, audit, auth, basr, cases, compliance, departments,
-    documents, examiners, integrity, meetings, notifications, progress,
-    tickets, viva, workflows,
+    documents, examiners, intake, integrity, meetings, notifications,
+    progress, tickets, viva, workflows,
 )
 from .routers.auth import limiter as auth_limiter
 
@@ -98,7 +98,7 @@ for router in (auth.router, cases.router, workflows.router, basr.router,
                viva.router, notifications.router, analytics.router,
                admin.router, audit.router, documents.router,
                progress.router, meetings.router, tickets.router,
-               departments.router):
+               departments.router, intake.router):
     app.include_router(router, prefix="/api/v1")
 
 

@@ -191,6 +191,70 @@ class FacultyOut(BaseModel):
     departments: list[DepartmentOut] = []
 
 
+# --- intake (student/supervisor records from profiles) ---------------------
+class StudentIntakeOut(BaseModel):
+    """Whether a student-role user's profile is complete enough to hold
+    a research record, and the record/case state when it exists."""
+    profile_complete: bool
+    missing_fields: list[str] = []
+    record_id: str | None = None
+    registration_no: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    semester: int | None = None
+    active_case_id: str | None = None
+    active_case_ref: str | None = None
+
+
+class SupervisorIntakeOut(BaseModel):
+    profile_complete: bool
+    missing_fields: list[str] = []
+    record_id: str | None = None
+    kind: str | None = None  # supervisor | co_supervisor
+    designation: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+
+
+class IntakeStatusOut(BaseModel):
+    roles: list[str] = []
+    student: StudentIntakeOut | None = None
+    supervisor: SupervisorIntakeOut | None = None
+
+
+class StudentRecordOut(BaseModel):
+    """One row of the live Students list (real ResearchStudent record)."""
+    id: str
+    user_id: str
+    name: str | None = None
+    email: str | None = None
+    registration_no: str
+    department_id: str | None = None
+    department_name: str | None = None
+    faculty_id: str | None = None
+    faculty_name: str | None = None
+    semester: int | None = None
+    program_level: str | None = None
+    status: str | None = None
+    case_id: str | None = None
+    case_ref: str | None = None
+    case_stage_order: int | None = None
+    case_stage_name: str | None = None
+    case_status: str | None = None
+    supervisor_name: str | None = None
+
+
+class SupervisorDirectoryOut(BaseModel):
+    """Assignment-dropdown row. kind distinguishes the two record tables."""
+    id: str
+    user_id: str
+    name: str | None = None
+    kind: str  # supervisor | co_supervisor
+    designation: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+
+
 class UserOut(BaseModel):
     id: str
     email: str
@@ -201,6 +265,7 @@ class UserOut(BaseModel):
     mfa_enabled: bool = False
     mfa_setup_required: bool = False
     profile: ProfileOut = ProfileOut()
+    intake: IntakeStatusOut | None = None
 
 
 class AdminUserOut(BaseModel):
@@ -226,10 +291,28 @@ class UpdateUserActiveRequest(BaseModel):
 
 # --- cases / workflow -------------------------------------------------------
 class CaseCreate(BaseModel):
-    student_id: str
+    """Create a research case (intake).
+
+    Students create their OWN case: student_id omitted (or their own
+    record id), supervisor fields must be empty — assignment is a
+    coordinator/HoD act. Coordinator/admin (cases:manage) create for
+    any student record and may assign supervisor + co-supervisor.
+    One ACTIVE case per student; override_duplicate_active is honoured
+    only for cases:manage callers."""
+    student_id: str | None = None
     title: str = Field(min_length=1, max_length=500)
     research_area: str | None = Field(default=None, max_length=255)
+    program_level: Literal["MS", "MPhil", "PhD"] | None = None
     supervisor_id: str | None = None
+    co_supervisor_id: str | None = None
+    override_duplicate_active: bool = False
+
+
+class AssignSupervisorRequest(BaseModel):
+    """Assign/change supervisor and/or co-supervisor. Omitted field =
+    unchanged; explicit null = clear the assignment."""
+    supervisor_id: str | None = None
+    co_supervisor_id: str | None = None
 
 
 class CaseOut(BaseModel):
@@ -247,10 +330,13 @@ class CaseOut(BaseModel):
     progress_percent: int
     is_demo: bool = False
     supervisor_id: str | None = None
+    co_supervisor_id: str | None = None
     research_area: str | None = None
+    program_level: str | None = None
     student_name: str | None = None
     registration_no: str | None = None
     supervisor_name: str | None = None
+    co_supervisor_name: str | None = None
     department_id: str | None = None
     department_name: str | None = None
     basr_ref: str | None = None

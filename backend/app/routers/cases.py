@@ -1,7 +1,12 @@
 """Research cases: list (tenant-scoped, paginated), get (row-level
-access enforced), create, and stage transitions via the workflow engine."""
+access enforced), intake creation (student own case / coordinator or
+admin for any student), supervisor assignment, and stage transitions
+via the workflow engine."""
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from .. import intake as intake_svc
 from ..auth import (
     CurrentUser, assert_case_access, assert_same_tenant, get_current_user,
     has_permission, require_permission, resolve_student_id,
@@ -12,7 +17,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..services import workflow as wf
 from ..services.transitions import (
-    apply_stage_move, check_transition, stage_order_of,
+    apply_stage_move, check_transition, notify_case_parties, stage_order_of,
 )
 
 
@@ -39,6 +44,14 @@ def _case_out(db: Session, r: models.ResearchCase) -> schemas.CaseOut:
             pu = db.query(models.User).filter(
                 models.User.id == sup.user_id).first()
             supervisor_name = pu.full_name if pu else None
+    co_supervisor_name = None
+    if r.co_supervisor_id:
+        co = db.query(models.CoSupervisor).filter(
+            models.CoSupervisor.id == r.co_supervisor_id).first()
+        if co:
+            cu = db.query(models.User).filter(
+                models.User.id == co.user_id).first()
+            co_supervisor_name = cu.full_name if cu else None
     return schemas.CaseOut(
         id=r.id, case_ref=r.case_ref, student_id=r.student_id, title=r.title,
         current_stage_id=r.current_stage_id, current_stage_order=order,
@@ -46,8 +59,11 @@ def _case_out(db: Session, r: models.ResearchCase) -> schemas.CaseOut:
         stage_entered_at=r.stage_entered_at,
         current_status=r.current_status, progress_percent=r.progress_percent,
         is_demo=bool(r.is_demo), supervisor_id=r.supervisor_id,
-        research_area=r.research_area, student_name=student_name,
+        co_supervisor_id=r.co_supervisor_id,
+        research_area=r.research_area, program_level=r.program_level,
+        student_name=student_name,
         registration_no=registration_no, supervisor_name=supervisor_name,
+        co_supervisor_name=co_supervisor_name,
         department_id=department_id, department_name=department_name,
         basr_ref=r.basr_ref)
 
@@ -128,29 +144,149 @@ def get_case_capabilities(case_id: str, db: Session = Depends(get_db),
     assert_case_access(user, case, db)
     return compute_case_capabilities(db, user, case)
 
+def _validate_supervisor(db: Session, tenant_id: str,
+                         supervisor_id: str | None,
+                         ) -> models.Supervisor | None:
+    if not supervisor_id:
+        return None
+    sup = db.query(models.Supervisor).filter(
+        models.Supervisor.id == supervisor_id,
+        models.Supervisor.tenant_id == tenant_id,
+        models.Supervisor.deleted_at.is_(None)).first()
+    if not sup:
+        raise HTTPException(422, "supervisor_id does not exist in this tenant")
+    return sup
+
+
+def _validate_co_supervisor(db: Session, tenant_id: str,
+                            co_supervisor_id: str | None,
+                            ) -> models.CoSupervisor | None:
+    if not co_supervisor_id:
+        return None
+    co = db.query(models.CoSupervisor).filter(
+        models.CoSupervisor.id == co_supervisor_id,
+        models.CoSupervisor.tenant_id == tenant_id,
+        models.CoSupervisor.deleted_at.is_(None)).first()
+    if not co:
+        raise HTTPException(
+            422, "co_supervisor_id does not exist in this tenant")
+    return co
+
+
+def _link_program(db: Session, student: models.ResearchStudent,
+                  program_level: str | None) -> None:
+    """Find-or-create the department Program row for the chosen level
+    and link the student record to it (programs are per-department)."""
+    if not program_level or not student.department_id:
+        return
+    program = db.query(models.Program).filter(
+        models.Program.tenant_id == student.tenant_id,
+        models.Program.department_id == student.department_id,
+        models.Program.degree_level == program_level,
+        models.Program.deleted_at.is_(None)).first()
+    if program is None:
+        program = models.Program(
+            tenant_id=student.tenant_id,
+            department_id=student.department_id,
+            name=program_level, degree_level=program_level)
+        db.add(program)
+        db.flush()
+    student.program_id = program.id
+    db.add(student)
+
+
 @router.post("", response_model=schemas.CaseOut, status_code=201)
 def create_case(body: schemas.CaseCreate, db: Session = Depends(get_db),
-                user: CurrentUser = Depends(require_permission("cases:manage"))):
-    # Referenced rows must exist in the caller's tenant (audit M3).
-    student = db.query(models.ResearchStudent).filter(
-        models.ResearchStudent.id == body.student_id,
-        models.ResearchStudent.tenant_id == user.tenant_id).first()
-    if not student:
-        raise HTTPException(422, "student_id does not exist in this tenant")
-    if body.supervisor_id:
-        sup = db.query(models.Supervisor).filter(
-            models.Supervisor.id == body.supervisor_id,
-            models.Supervisor.tenant_id == user.tenant_id).first()
-        if not sup:
-            raise HTTPException(422, "supervisor_id does not exist in this tenant")
-    # case_ref is sequential per tenant in production; here a readable ref.
-    count = db.query(models.ResearchCase).filter(models.ResearchCase.tenant_id == user.tenant_id).count()
-    case = models.ResearchCase(tenant_id=user.tenant_id, case_ref=f"TT-GU-2026-{count+1:04d}",
-                               student_id=body.student_id, title=body.title,
-                               research_area=body.research_area, supervisor_id=body.supervisor_id,
-                               current_stage_order=1,
-                               current_status="not_started", progress_percent=0)
-    db.add(case); db.flush()
+                user: CurrentUser = Depends(get_current_user)):
+    """Intake: start a research case at stage 1.
+
+    * Student: own case only, from a complete profile (the research
+      record is synced first; missing profile fields are named).
+      Supervisor assignment is not a student act.
+    * Coordinator/admin (cases:manage): any student record, optional
+      supervisor + co-supervisor, optional duplicate-active override.
+    One ACTIVE case per student otherwise (409, existing ref named).
+    """
+    can_manage = has_permission(user, "cases:manage")
+    if can_manage:
+        if not body.student_id:
+            raise HTTPException(
+                422, "student_id is required: choose the student record "
+                     "this case belongs to.")
+        student = db.query(models.ResearchStudent).filter(
+            models.ResearchStudent.id == body.student_id,
+            models.ResearchStudent.tenant_id == user.tenant_id,
+            models.ResearchStudent.deleted_at.is_(None)).first()
+        if not student:
+            raise HTTPException(
+                422, "student_id does not exist in this tenant")
+    elif "student" in user.roles:
+        if body.supervisor_id or body.co_supervisor_id:
+            raise HTTPException(
+                403, "Supervisors are assigned by the research "
+                     "coordinator or HoD — start the case and they will "
+                     "assign your supervisor.")
+        profile = intake_svc._profile_of(db, user.tenant_id, user.id)
+        missing = intake_svc._missing(profile, intake_svc.STUDENT_REQUIRED)
+        if missing:
+            raise HTTPException(
+                422, "Complete your profile before starting a research "
+                     "case. Missing: " + ", ".join(missing) +
+                     ". Add them in My Profile, then try again.")
+        intake_svc.sync_records(db, user, profile)
+        student = db.query(models.ResearchStudent).filter(
+            models.ResearchStudent.tenant_id == user.tenant_id,
+            models.ResearchStudent.user_id == user.id,
+            models.ResearchStudent.deleted_at.is_(None)).first()
+        if student is None:  # pragma: no cover - sync just created it
+            raise HTTPException(
+                422, "Your student record could not be created from "
+                     "your profile. Check My Profile and try again.")
+        if body.student_id and body.student_id != student.id:
+            raise HTTPException(
+                403, "Students can only start a case for themselves.")
+    else:
+        raise HTTPException(
+            403, "Your role cannot create research cases. Students start "
+                 "their own case; coordinators and admins create cases "
+                 "for student records.")
+
+    sup = _validate_supervisor(db, user.tenant_id, body.supervisor_id)
+    co = _validate_co_supervisor(db, user.tenant_id, body.co_supervisor_id)
+    if sup is not None and sup.user_id == student.user_id:
+        raise HTTPException(
+            422, "A student cannot be their own supervisor.")
+    if co is not None and co.user_id == student.user_id:
+        raise HTTPException(
+            422, "A student cannot be their own co-supervisor.")
+    if sup is not None and co is not None and sup.user_id == co.user_id:
+        raise HTTPException(
+            422, "Supervisor and co-supervisor must be different people.")
+
+    active = intake_svc.active_case_for(db, user.tenant_id, student.id)
+    if active is not None and not (can_manage
+                                   and body.override_duplicate_active):
+        raise HTTPException(
+            409, f"This student already has an active case "
+                 f"({active.case_ref}). One active case per student — "
+                 "continue that case instead of starting another.")
+
+    _link_program(db, student, body.program_level)
+    count = db.query(models.ResearchCase).filter(
+        models.ResearchCase.tenant_id == user.tenant_id).count()
+    case = models.ResearchCase(
+        tenant_id=user.tenant_id,
+        case_ref=f"TT-GU-2026-{count + 1:04d}",
+        student_id=student.id, title=body.title.strip(),
+        research_area=(body.research_area or "").strip() or None,
+        program_level=body.program_level,
+        supervisor_id=body.supervisor_id,
+        co_supervisor_id=body.co_supervisor_id,
+        current_stage_order=1,
+        stage_entered_at=datetime.now(timezone.utc),
+        current_status="not_started", progress_percent=0)
+    db.add(case)
+    db.flush()
     db.add(models.CaseStageHistory(
         tenant_id=user.tenant_id, case_id=case.id, from_stage_order=None,
         to_stage_order=1, action="created", actor_id=user.id,
@@ -158,8 +294,19 @@ def create_case(body: schemas.CaseCreate, db: Session = Depends(get_db),
     db.add(models.AuditLog(
         tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
         action="case.created", resource_type="research_case",
-        resource_id=case.id, details=f"Case {case.case_ref} created: {case.title}"))
-    db.commit(); db.refresh(case)
+        resource_id=case.id,
+        details=(f"Case {case.case_ref} created: {case.title}"
+                 + (" [duplicate-active override]"
+                    if active is not None else ""))))
+    if sup is not None or co is not None:
+        notify_case_parties(
+            db, case, event_type="case.created",
+            title=f"Research case {case.case_ref} started",
+            body=(f"Case {case.case_ref} ({case.title}) has been "
+                  "started at stage 1."),
+            exclude_user_id=user.id)
+    db.commit()
+    db.refresh(case)
     return _case_out(db, case)
 
 
@@ -171,6 +318,123 @@ def _load_case(db: Session, user: CurrentUser, case_id: str) -> models.ResearchC
         raise HTTPException(404, "Case not found")
     assert_case_access(user, case, db)  # tenant + relationship, default-deny
     return case
+
+
+ASSIGN_ROLES = {"coordinator", "hod", "dean",
+                "university_admin", "super_admin"}
+
+
+@router.post("/{case_id}/assign-supervisor", response_model=schemas.CaseOut)
+def assign_supervisor(case_id: str, body: schemas.AssignSupervisorRequest,
+                      db: Session = Depends(get_db),
+                      user: CurrentUser = Depends(get_current_user)):
+    """Assign/change supervisor and/or co-supervisor.
+
+    Coordinator/HoD/Dean/admin only. HoD is scoped to their profile
+    department and Dean to their profile faculty when known. Omitted
+    field = unchanged; explicit null = clear. Audit-logged, stage
+    history written, student + newly assigned supervisors notified
+    in-app."""
+    case = _load_case(db, user, case_id)
+    if not (set(user.roles) & ASSIGN_ROLES):
+        raise HTTPException(
+            403, "Only the research coordinator, HoD, Dean or an admin "
+                 "can assign supervisors.")
+    student = db.query(models.ResearchStudent).filter(
+        models.ResearchStudent.id == case.student_id,
+        models.ResearchStudent.tenant_id == user.tenant_id).first()
+    case_dept_id = student.department_id if student else None
+
+    profile = intake_svc._profile_of(db, user.tenant_id, user.id)
+    if "hod" in user.roles and not (
+            set(user.roles) & {"coordinator", "university_admin",
+                               "super_admin"}):
+        if profile is not None and profile.department_id \
+                and case_dept_id != profile.department_id:
+            raise HTTPException(
+                403, "HoDs can only assign supervisors for cases in "
+                     "their own department.")
+    if "dean" in user.roles and not (
+            set(user.roles) & {"coordinator", "hod", "university_admin",
+                               "super_admin"}):
+        if profile is not None and profile.faculty_id and case_dept_id:
+            dept = db.query(models.Department).filter(
+                models.Department.id == case_dept_id,
+                models.Department.tenant_id == user.tenant_id).first()
+            if dept is not None and dept.faculty_id != profile.faculty_id:
+                raise HTTPException(
+                    403, "Deans can only assign supervisors for cases "
+                         "in their own faculty.")
+
+    provided = body.model_fields_set
+    if not provided:
+        raise HTTPException(
+            422, "Nothing to assign: send supervisor_id and/or "
+                 "co_supervisor_id (null clears an assignment).")
+
+    new_sup_id = body.supervisor_id if "supervisor_id" in provided \
+        else case.supervisor_id
+    new_co_id = body.co_supervisor_id if "co_supervisor_id" in provided \
+        else case.co_supervisor_id
+    sup = _validate_supervisor(db, user.tenant_id, new_sup_id)
+    co = _validate_co_supervisor(db, user.tenant_id, new_co_id)
+    if student is not None:
+        if sup is not None and sup.user_id == student.user_id:
+            raise HTTPException(
+                422, "A student cannot be their own supervisor.")
+        if co is not None and co.user_id == student.user_id:
+            raise HTTPException(
+                422, "A student cannot be their own co-supervisor.")
+    if sup is not None and co is not None and sup.user_id == co.user_id:
+        raise HTTPException(
+            422, "Supervisor and co-supervisor must be different people.")
+
+    def _name(record) -> str:
+        if record is None:
+            return "none"
+        account = db.query(models.User).filter(
+            models.User.id == record.user_id).first()
+        return account.full_name if account else record.id
+
+    old_sup = _validate_supervisor(db, user.tenant_id, case.supervisor_id) \
+        if case.supervisor_id else None
+    old_co = _validate_co_supervisor(
+        db, user.tenant_id, case.co_supervisor_id) \
+        if case.co_supervisor_id else None
+    case.supervisor_id = new_sup_id
+    case.co_supervisor_id = new_co_id
+    db.add(case)
+    order = stage_order_of(case)
+    db.add(models.CaseStageHistory(
+        tenant_id=user.tenant_id, case_id=case.id,
+        from_stage_order=order, to_stage_order=order,
+        action="supervisor_assigned", actor_id=user.id,
+        actor_email=user.email,
+        reason=(f"Supervisor: {_name(old_sup)} -> {_name(sup)}; "
+                f"co-supervisor: {_name(old_co)} -> {_name(co)}.")))
+    db.add(models.AuditLog(
+        tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
+        action="case.supervisor_assigned", resource_type="research_case",
+        resource_id=case.id,
+        details=(f"{case.case_ref}: supervisor {_name(old_sup)} -> "
+                 f"{_name(sup)}; co-supervisor {_name(old_co)} -> "
+                 f"{_name(co)}.")))
+    notify_case_parties(
+        db, case, event_type="case.supervisor_assigned",
+        title=f"Supervisor assignment updated for {case.case_ref}",
+        body=(f"Supervisor: {_name(sup)}. "
+              f"Co-supervisor: {_name(co)}."),
+        exclude_user_id=user.id)
+    if co is not None and co.user_id != user.id:
+        db.add(models.Notification(
+            tenant_id=user.tenant_id, user_id=co.user_id, case_id=case.id,
+            event_type="case.supervisor_assigned", channel="in_app",
+            title=f"You are co-supervisor for {case.case_ref}",
+            body=f"Case {case.case_ref} ({case.title}).",
+            status="sent"))
+    db.commit()
+    db.refresh(case)
+    return _case_out(db, case)
 
 
 @router.post("/{case_id}/transition", response_model=schemas.CaseTransitionOut)

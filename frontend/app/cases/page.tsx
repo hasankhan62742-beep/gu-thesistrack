@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
+import IntakePanel from "@/components/IntakePanel";
 import { useStore, visibleCases, stageOf, downloadCsv } from "@/lib/store";
 import { DEPARTMENTS, PROGRAMS, PROGRAM_LEVELS } from "@/lib/catalog";
 import { Card, Btn, Badge, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
@@ -23,7 +24,7 @@ export default function CasesPage() {
     let list = all.filter((c) => {
       if (q && !(c.title + c.caseRef + c.studentName + c.researchArea).toLowerCase().includes(q.toLowerCase())) return false;
       if (dept !== "all" && c.departmentId !== dept) return false;
-      if (prog !== "all" && PROGRAMS.find((p) => p.id === c.programId)?.name !== prog) return false;
+      if (prog !== "all" && (c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name) !== prog) return false;
       if (stage !== "all" && c.currentStageId !== stage) return false;
       return true;
     });
@@ -43,7 +44,7 @@ export default function CasesPage() {
       ["case_ref", "title", "student", "registration_no", "supervisor", "department", "program", "stage", "progress_percent"],
       filtered.map((c) => [c.caseRef, c.title, c.studentName, c.registrationNo, c.supervisorName,
         DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? c.departmentId,
-        PROGRAMS.find((p) => p.id === c.programId)?.name ?? c.programId,
+        c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name ?? c.programId,
         stageOf(store, c.currentStageId)?.name ?? c.currentStageId, c.progressPercent]));
     store.logAudit("csv_export", `Exported ${filtered.length} cases to CSV.`);
   };
@@ -62,6 +63,8 @@ export default function CasesPage() {
         </div>
         <Btn variant="secondary" onClick={exportCsv}><Download className="h-4 w-4" /> Export CSV</Btn>
       </div>
+
+      {store.live ? <IntakePanel /> : null}
 
       <Card className="mb-4 p-4">
         <div className="grid gap-3 md:grid-cols-5">
@@ -116,7 +119,7 @@ export default function CasesPage() {
                         {c.caseRef} · {c.studentName} ({c.registrationNo}) · Supervisor: {c.supervisorName}
                       </p>
                       <p className="mt-1 text-xs text-muted">
-                        {DEPARTMENTS.find((d) => d.id === c.departmentId)?.name} · {PROGRAMS.find((p) => p.id === c.programId)?.name} · {c.researchArea}
+                        {c.departmentName ?? DEPARTMENTS.find((d) => d.id === c.departmentId)?.name} · {c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name} · {c.researchArea}
                       </p>
                     </div>
                     <div className="w-48 shrink-0">

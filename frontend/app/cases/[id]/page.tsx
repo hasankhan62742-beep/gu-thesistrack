@@ -4,7 +4,7 @@ import Link from "next/link";
 import Shell from "@/components/Shell";
 import JourneyTimeline from "@/components/JourneyTimeline";
 import { useStore, visibleCases, stageOf } from "@/lib/store";
-import { api as apiClient, isLiveBackend, type CaseCapabilities } from "@/lib/api-client";
+import { api as apiClient, isLiveBackend, type CaseCapabilities, type SupervisorDirectoryEntry } from "@/lib/api-client";
 import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, ProgressBar } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
@@ -42,6 +42,21 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
     if (isLiveBackend) void store.loadCaseComments(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+  // Supervisor assignment (live): directory + selection state.
+  const [directory, setDirectory] = useState<SupervisorDirectoryEntry[]>([]);
+  const [assignSup, setAssignSup] = useState<string | null>(null);
+  const [assignCo, setAssignCo] = useState<string | null>(null);
+  const [assignBusy, setAssignBusy] = useState(false);
+  const [assignError, setAssignError] = useState("");
+  const [assignMsg, setAssignMsg] = useState("");
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    let cancelled = false;
+    apiClient.listSupervisors()
+      .then((rows) => { if (!cancelled) setDirectory(rows); })
+      .catch(() => { /* assignment card explains empty directory */ });
+    return () => { cancelled = true; };
+  }, []);
   const c = store.cases.find((x) => x.id === id);
   const visible = visibleCases(store).some((x) => x.id === id);
 
@@ -112,7 +127,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">{c.title}</h1>
-          <p className="mt-1 text-sm text-muted">{c.caseRef} · {c.researchArea} · {DEPARTMENTS.find((d) => d.id === c.departmentId)?.name} · {PROGRAMS.find((p) => p.id === c.programId)?.name}</p>
+          <p className="mt-1 text-sm text-muted">{c.caseRef} · {c.researchArea} · {c.departmentName ?? DEPARTMENTS.find((d) => d.id === c.departmentId)?.name} · {c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name}</p>
         </div>
         <Badge tone="indigo">Stage {st?.order}: {st?.name}</Badge>
       </div>
@@ -134,7 +149,15 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               <p className="font-semibold text-navy-900">{c.studentName}</p>
               <p className="text-sm text-muted">{c.registrationNo}</p>
               <p className="mt-3 text-sm text-muted">Supervisor</p>
-              <p className="font-semibold text-navy-900">{c.supervisorName}</p>
+              <p className="font-semibold text-navy-900">{c.supervisorName || "Not assigned yet"}</p>
+              {c.coSupervisorName ? (<>
+                <p className="mt-3 text-sm text-muted">Co-supervisor</p>
+                <p className="font-semibold text-navy-900">{c.coSupervisorName}</p>
+              </>) : null}
+              {c.programLevel ? (<>
+                <p className="mt-3 text-sm text-muted">Program</p>
+                <p className="font-semibold text-navy-900">{c.programLevel}</p>
+              </>) : null}
             </Card>
             <Card className="p-5">
               <p className="text-sm text-muted">Progress</p>
@@ -240,8 +263,8 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             <h2 className="text-[20px] font-semibold text-navy-900">{c.studentName}</h2>
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
               <div><dt className="text-muted">Registration no</dt><dd className="tnum font-medium text-navy-900">{c.registrationNo}</dd></div>
-              <div><dt className="text-muted">Program</dt><dd className="font-medium text-navy-900">{PROGRAMS.find((p) => p.id === c.programId)?.name}</dd></div>
-              <div><dt className="text-muted">Department</dt><dd className="font-medium text-navy-900">{DEPARTMENTS.find((d) => d.id === c.departmentId)?.name}</dd></div>
+              <div><dt className="text-muted">Program</dt><dd className="font-medium text-navy-900">{c.programLevel ?? PROGRAMS.find((p) => p.id === c.programId)?.name ?? "—"}</dd></div>
+              <div><dt className="text-muted">Department</dt><dd className="font-medium text-navy-900">{c.departmentName ?? DEPARTMENTS.find((d) => d.id === c.departmentId)?.name ?? "—"}</dd></div>
               <div><dt className="text-muted">Email</dt><dd className="font-medium text-navy-900">{student?.email ?? "—"}</dd></div>
               <div><dt className="text-muted">Status</dt><dd><Badge tone="green">{student?.status ?? c.status}</Badge></dd></div>
               <div><dt className="text-muted">Research area</dt><dd className="font-medium text-navy-900">{c.researchArea}</dd></div>
@@ -252,8 +275,64 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
 
         {tab === "Supervisor" ? (
           <Card className="p-6">
-            <h2 className="text-[20px] font-semibold text-navy-900">{c.supervisorName}</h2>
-            <p className="mt-1 text-sm text-muted">Supervisor of {c.caseRef}. Assigned scholars, pending reviews and meeting records live in the Supervisor Workspace.</p>
+            <h2 className="text-[20px] font-semibold text-navy-900">{c.supervisorName || "No supervisor assigned yet"}</h2>
+            <p className="mt-1 text-sm text-muted">Supervisor of {c.caseRef}{c.coSupervisorName ? ` · Co-supervisor: ${c.coSupervisorName}` : ""}. Assigned scholars, pending reviews and meeting records live in the Supervisor Workspace.</p>
+            {store.live && ["coordinator", "hod", "dean", "university_admin", "super_admin"].includes(store.user?.role ?? "") ? (
+              <div className="mt-5 border-t border-line pt-4">
+                <p className="text-sm font-medium text-navy-900">Assign / change supervisor</p>
+                {directory.length === 0 ? (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-[#A34E08]">
+                    No supervisor records yet. A teacher with the supervisor
+                    role must complete My Profile (designation and
+                    department) before they can be assigned.
+                  </p>
+                ) : (
+                  <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+                    <Field label="Supervisor">
+                      <select className={inputCls}
+                        value={assignSup ?? c.supervisorId ?? ""}
+                        onChange={(e) => setAssignSup(e.target.value)}>
+                        <option value="">Not assigned</option>
+                        {directory.filter((d) => d.kind === "supervisor").map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}{d.designation ? ` — ${d.designation}` : ""}{d.department_name ? ` · ${d.department_name}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Co-supervisor">
+                      <select className={inputCls}
+                        value={assignCo ?? c.coSupervisorId ?? ""}
+                        onChange={(e) => setAssignCo(e.target.value)}>
+                        <option value="">None</option>
+                        {directory.filter((d) => d.kind === "co_supervisor").map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}{d.designation ? ` — ${d.designation}` : ""}{d.department_name ? ` · ${d.department_name}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Btn disabled={assignBusy} onClick={() => void (async () => {
+                      setAssignError(""); setAssignMsg(""); setAssignBusy(true);
+                      try {
+                        await apiClient.assignSupervisor(c.id, {
+                          supervisor_id: (assignSup ?? c.supervisorId ?? "") || null,
+                          co_supervisor_id: (assignCo ?? c.coSupervisorId ?? "") || null,
+                        });
+                        await store.syncLiveData();
+                        setAssignMsg("Supervisor assignment saved. The student and supervisor have been notified in-app.");
+                      } catch (e) {
+                        setAssignError(e instanceof Error ? e.message : "Assignment failed.");
+                      } finally { setAssignBusy(false); }
+                    })()}>
+                      {assignBusy ? "Saving…" : "Save assignment"}
+                    </Btn>
+                  </div>
+                )}
+                {assignError ? <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"><AlertTriangle className="h-4 w-4" />{assignError}</p> : null}
+                {assignMsg ? <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{assignMsg}</p> : null}
+              </div>
+            ) : null}
             <div className="mt-4 flex flex-wrap gap-2">
               <Link href="/supervisor" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Open Supervisor Workspace</Link>
               <Link href="/progress" className="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-navy-900 hover:bg-paper">Progress reports &amp; meetings ({progress.length} reports, {meetings.length} meetings)</Link>

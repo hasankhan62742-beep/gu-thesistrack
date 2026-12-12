@@ -316,6 +316,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             studentName: c.student_name ?? `Scholar ${c.student_id.slice(0, 8)}`,
             registrationNo: c.registration_no ?? "",
             supervisorId: c.supervisor_id ?? "", supervisorName: c.supervisor_name ?? "",
+            coSupervisorId: c.co_supervisor_id ?? "", coSupervisorName: c.co_supervisor_name ?? "",
+            programLevel: c.program_level,
             title: c.title, researchArea: c.research_area ?? "",
             currentStageId: stageIdFor(c), status: c.current_status,
             progressPercent: c.progress_percent,

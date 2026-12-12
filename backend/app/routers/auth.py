@@ -68,6 +68,7 @@ from ..mfa import (
     recovery_code_matches,
     verify_totp,
 )
+from .. import intake as intake_svc
 from ..profiles import load_profiles, validate_avatar
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -683,6 +684,14 @@ def mfa_disable(request: Request, body: schemas.MfaDisableRequest,
 def _me_out(db: Session, user: CurrentUser) -> schemas.UserOut:
     row = db.query(models.User).filter(models.User.id == user.id).first()
     profile = load_profiles(db, user.tenant_id, [user.id])[user.id]
+    # Intake status (syncs records from a complete profile). Defensive:
+    # before migration 0010 runs this must not break /auth/me — the
+    # dedicated /intake/me endpoint returns the honest 503 instead.
+    try:
+        intake = intake_svc.intake_status(db, user)
+    except Exception:
+        db.rollback()
+        intake = None
     return schemas.UserOut(
         id=user.id, email=user.email,
         full_name=row.full_name if row else user.email,
@@ -691,7 +700,7 @@ def _me_out(db: Session, user: CurrentUser) -> schemas.UserOut:
         mfa_enabled=bool(row.mfa_enabled) if row else False,
         mfa_setup_required=_mfa_required_for(user.roles)
         and not (row.mfa_enabled if row else False),
-        profile=profile)
+        profile=profile, intake=intake)
 
 
 @router.get("/me", response_model=schemas.UserOut)
@@ -778,6 +787,11 @@ def update_my_profile(request: Request, body: schemas.UpdateProfileRequest,
 
     db.add(row)
     db.add(profile)
+    db.flush()
+    # Intake: a complete profile creates/updates the research record
+    # (student / supervisor / co-supervisor) in the same transaction.
+    # A registration-number clash raises 422 and nothing is saved.
+    intake_svc.sync_records(db, user, profile)
     write_audit(db, tenant_id=user.tenant_id, action="user.profile_updated",
                 resource_type="user", resource_id=user.id, actor=user,
                 details=("Profile updated: " + ", ".join(changed))
