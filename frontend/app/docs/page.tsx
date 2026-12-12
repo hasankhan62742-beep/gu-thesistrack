@@ -125,24 +125,24 @@ export default function DocsPage() {
 
       {tab === "security" ? (
         <Card className="mt-4">
-          <CardHeader title="Security checklist" sub="What is done in this demo build — and what is still required for production" />
+          <CardHeader title="Security checklist" sub="What is done in this pilot build — and what is still required for production" />
           <ul className="divide-y divide-slate-100 px-5">
             {[
-              { item: "Demo auth only, clearly labelled", done: true, note: "Client-side role selection with password demo123. NOT real authentication — must be replaced by the FastAPI JWT flow (lib/api-client.ts login) before any real use." },
+              { item: "Real JWT login with role-based access", done: true, note: "Live login against the FastAPI backend; the demo password exists only in local demo mode." },
               { item: "Role + tenant scoping enforced in the store", done: true, note: "Students see only their own cases; examiners only assigned cases; tenants are isolated. Denied actions are audit-logged." },
               { item: "No secrets in frontend code", done: true, note: "No API keys, tokens or credentials are hard-coded. The only env var is NEXT_PUBLIC_API_URL." },
-              { item: "No real student records", done: true, note: "All data is fictional and DEMO-labelled." },
+              { item: "No real student records", done: true, note: "Pilot database starts empty — faculties and departments only." },
               { item: "Server-side authorization (FastAPI)", done: false, note: "STUBBED in this frontend: frontend checks are cosmetic. The backend must re-check every role/tenant on each request." },
               { item: "Rate limiting", done: false, note: "Not implemented in the backend yet (known gap from the backend build)." },
               { item: "Postgres row-level security (RLS)", done: false, note: "Not implemented yet; app-level isolation is tested in the backend." },
               { item: "MFA", done: false, note: "Not implemented." },
-              { item: "Private object storage for documents", done: false, note: "Demo stores document metadata only. Production needs signed-URL uploads to a private bucket." },
+              { item: "Private object storage for documents", done: false, note: "Uploads are built; a private storage bucket is not configured yet in this pilot." },
               { item: "WhatsApp / Email / Turnitin credentials", done: false, note: "NOT CONFIGURED. Configure via the admin Integrations tab in a production deployment only." },
             ].map((s) => (
               <li key={s.item} className="flex items-start gap-3 py-3">
                 <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${s.done ? "bg-emerald-600" : "bg-[#FBF5E8]0"}`}>{s.done ? "✓" : "!"}</span>
                 <div>
-                  <p className="text-sm font-medium text-navy-900">{s.item} <Badge tone={s.done ? "green" : "amber"}>{s.done ? "Done (demo)" : "Required for production"}</Badge></p>
+                  <p className="text-sm font-medium text-navy-900">{s.item} <Badge tone={s.done ? "green" : "amber"}>{s.done ? "Done (pilot)" : "Required for production"}</Badge></p>
                   <p className="text-sm text-slate-600">{s.note}</p>
                 </div>
               </li>

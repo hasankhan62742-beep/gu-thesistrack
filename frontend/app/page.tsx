@@ -7,8 +7,8 @@ export default function LandingPage() {
   const preview = STAGES.slice(0, 8);
   return (
     <div className="min-h-screen bg-paper">
-      <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-        PILOT — live database, real login. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured.
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+        Prototype — Proposed for Ghazi University.
       </div>
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
         <div className="flex items-center gap-3">
@@ -21,7 +21,7 @@ export default function LandingPage() {
         </div>
         <nav className="flex items-center gap-2">
           <Link href="/docs" className="rounded-lg px-3 py-2 text-sm font-medium text-navy-900 hover:bg-slate-200">Docs</Link>
-          <Link href="/login" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Demo login</Link>
+          <Link href="/login" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Login</Link>
         </nav>
       </header>
 
@@ -40,16 +40,16 @@ export default function LandingPage() {
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-600">
-              Try the demo <ArrowRight className="h-4 w-4" />
+              Open ThesisTrack <ArrowRight className="h-4 w-4" />
             </Link>
             <Link href="/docs" className="rounded-lg border border-white/30 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10">Read the docs &amp; schema</Link>
           </div>
           <div className="mt-10 grid grid-cols-2 gap-4 md:grid-cols-4">
             {[
               { n: String(STAGES.length), l: "Workflow stages" },
-              { n: String(CASES.length), l: "Demo cases (fictional)" },
-              { n: String(STUDENTS.length), l: "Demo scholars (fictional)" },
-              { n: String(SUPERVISORS.length), l: "Demo supervisors (fictional)" },
+              { n: "27", l: "Departments · 4 faculties" },
+              { n: "12", l: "User roles" },
+              { n: "4", l: "Faculties" },
             ].map((s) => (
               <div key={s.l} className="rounded-xl bg-white/5 px-4 py-3">
                 <p className="text-[28px] leading-tight font-bold text-gold-light">{s.n}</p>
@@ -67,8 +67,8 @@ export default function LandingPage() {
               { icon: ShieldCheck, title: "Compliance assistant", text: "Runs the 10 configurable BASR rules (GU-BASR/109/26) on real pasted text: abstract, keywords, committee, tense, references, citations. Informational score only; a human verifies." },
               { icon: Fingerprint, title: "Research integrity", text: "Parses bibliographies for real: DOI extraction, duplicate references, missing fields, uncited entries and in-text citations with no matching reference." },
               { icon: FileText, title: "Documents & submissions", text: "Versioned document metadata, synopsis / thesis submission forms that move the case stage and notify the supervisor." },
-              { icon: Bell, title: "Notifications & escalation", text: "In-app notifications with configurable escalation thresholds. Simulated sends are labelled DEMO — NOT SENT; nothing is really sent." },
-              { icon: BarChart3, title: "Analytics & audit", text: "Pipeline funnel, department comparison and stage timing computed live from the demo data — plus a full audit log of every action." },
+              { icon: Bell, title: "Notifications & escalation", text: "In-app notifications with configurable escalation thresholds. Email and WhatsApp sends are not configured yet in this pilot — in-app notifications only." },
+              { icon: BarChart3, title: "Analytics & audit", text: "Pipeline funnel, department comparison and stage timing computed live from your institution's data — plus a full audit log of every action." },
             ].map((f) => (
               <div key={f.title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <f.icon className="h-6 w-6 text-emerald-700" />
@@ -95,16 +95,16 @@ export default function LandingPage() {
         </section>
 
         <section className="mt-10 rounded-xl border border-[#E3C98F] bg-[#FBF5E8] p-6">
-          <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#A8842A]" /> Honest limits of this demo</h2>
+          <h2 className="flex items-center gap-2 text-lg font-bold text-navy-900"><AlertTriangle className="h-5 w-5 text-[#A8842A]" /> Honest limits of this pilot</h2>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
-            <li>Demo auth only — 12 demo roles, password <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">demo123</code>. This is not real authentication and must never be used with real accounts.</li>
-            <li>WhatsApp, Email and Turnitin are NOT configured. Notification sends are simulated in-app and labelled DEMO — NOT SENT.</li>
-            <li>No live backend is connected until <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_API_URL</code> is set. Until then the app runs on fictional local seed data.</li>
-            <li>Document uploads store metadata only in this demo; files are not stored in private object storage.</li>
-            <li>All scholars, supervisors, cases and decisions shown are fictional. No real student records exist in this build.</li>
+            <li>Real login is live (JWT, role-based access, audit log). Accounts are created by the university admin — there is no public sign-up and no demo password.</li>
+            <li>WhatsApp, email notifications and Turnitin are NOT configured yet. WhatsApp needs Meta business verification; Turnitin needs a university licence.</li>
+            <li>The live backend and database are connected (pilot). The system is a prototype proposed for Ghazi University — it is not yet an official university system.</li>
+            <li>Document uploads are built, but private file storage is not configured yet in this pilot.</li>
+            <li>The pilot database starts empty: 4 faculties and 27 departments are configured, with no student records yet.</li>
           </ul>
           <div className="mt-4 flex flex-wrap gap-3">
-            <Link href="/login" className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white">Open the demo</Link>
+            <Link href="/login" className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white">Open ThesisTrack</Link>
             <Link href="/privacy" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-navy-900">Privacy</Link>
             <Link href="/terms" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-navy-900">Terms</Link>
             <Link href="/contact" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-navy-900">Contact</Link>
@@ -112,7 +112,7 @@ export default function LandingPage() {
         </section>
       </main>
       <footer className="border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-muted">
-        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · All data fictional. BASR rules source: GU-BASR/109/26 (19 Nov 2026).
+        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database, no student records yet. BASR rules source: GU-BASR/109/26 (19 Nov 2026).
       </footer>
     </div>
   );

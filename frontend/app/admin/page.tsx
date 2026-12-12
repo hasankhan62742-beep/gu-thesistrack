@@ -63,7 +63,7 @@ export default function AdminPage() {
             <Field label="Website"><input className={inputCls} defaultValue="https://www.gudgk.edu.pk" readOnly /></Field>
             <Field label="Director BASR (demo)"><input className={inputCls} defaultValue="Director BASR (demo)" readOnly /></Field>
           </div>
-          <p className="border-t border-slate-100 px-5 py-3 text-xs text-muted">Settings are read-only in this demo build; structure changes are made through the tabs below.</p>
+          <p className="border-t border-slate-100 px-5 py-3 text-xs text-muted">Settings are read-only in this pilot build; structure changes are made through the tabs below.</p>
         </Card>
       ) : null}
 

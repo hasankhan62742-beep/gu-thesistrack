@@ -90,8 +90,8 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-navy-900">
-      <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-        {isLiveBackend ? "LIVE — real accounts, real JWT login. Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University."}
+      <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+        {isLiveBackend ? "Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University."}
       </div>
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-6 px-4 py-10">
         <div className="flex flex-col items-center text-center">
@@ -102,12 +102,7 @@ export default function LoginPage() {
         </div>
 
         <Card className="w-full max-w-md p-6">
-          {isLiveBackend ? (
-            <div className="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              <span><strong>Live login.</strong> Sign in with your university email and password. Your role and tenant come from your real account — there is no demo password in live mode. Admin, BASR and ORIC accounts use two-factor authentication (authenticator app) once enrolled.</span>
-            </div>
-          ) : (
+          {isLiveBackend ? null : (
             <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#E3C98F] bg-[#FBF5E8] px-3 py-2.5 text-sm text-[#7A5A1D]">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span><strong>DEMO AUTH — not real authentication.</strong> Pick any demo account below; the password for every demo account is <code className="font-mono font-bold">demo123</code>.</span>
@@ -208,7 +203,7 @@ export default function LoginPage() {
         ) : null}
       </div>
       <footer className="px-4 py-4 text-center text-xs text-slate-400">
-        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · All data fictional.
+        GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Pilot build — live database, no student records yet.
       </footer>
     </div>
   );

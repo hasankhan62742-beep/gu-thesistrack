@@ -212,8 +212,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       ) : null}
 
       <div className={`flex min-h-screen flex-1 flex-col transition-all ${collapsed ? "md:pl-[68px]" : "md:pl-64"}`}>
-        <div className="bg-gold px-4 py-1.5 text-center text-xs font-semibold text-navy-900">
-          {isLiveBackend ? "LIVE — connected to the real API backend. Prototype — Proposed for Ghazi University. WhatsApp / Turnitin NOT configured (demo adapters)." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured."}
+        <div className="bg-gold px-3 py-1 text-center text-[11px] font-semibold leading-tight text-navy-900">
+          {isLiveBackend ? "Prototype — Proposed for Ghazi University." : "DEMO — fictional data, demo auth only. Prototype — Proposed for Ghazi University. WhatsApp / Email / Turnitin NOT configured."}
         </div>
         <header className="sticky top-0 z-20 border-b border-line bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -313,7 +313,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
         <footer className="border-t border-line bg-white px-4 py-3 text-center text-xs text-muted">
-          GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Signed in as {store.user.name} ({store.user.roleLabel}) · All data fictional.
+          GU ThesisTrack — Research Lifecycle &amp; Thesis Governance · Prototype — Proposed for Ghazi University · Signed in as {store.user.name} ({store.user.roleLabel}) · Pilot build — live database.
         </footer>
       </div>
     </div>

@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "@/lib/store";
 import ToastHost from "@/components/ToastHost";
+import ServiceWorkerRegistration from "@/components/ServiceWorkerRegistration";
 
 // Inter via next/font/google. If the font fetch ever fails at build time,
 // the build must not fail over it — the system font stack in tailwind.config.js
@@ -12,7 +13,11 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "sw
 export const metadata: Metadata = {
   title: "GU ThesisTrack — Research Lifecycle & Thesis Governance",
   description: "Prototype — Proposed for Ghazi University. Postgraduate thesis lifecycle and governance. Pilot build with live database.",
-  icons: { icon: "/gu-logo.png" },
+  icons: { icon: "/icon.png", apple: "/gu-logo.png" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#10243A",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -22,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <StoreProvider>
           {children}
           <ToastHost />
+          <ServiceWorkerRegistration />
         </StoreProvider>
       </body>
     </html>
