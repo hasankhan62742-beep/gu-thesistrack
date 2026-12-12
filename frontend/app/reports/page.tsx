@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, stageOf, downloadCsv } from "@/lib/store";
-import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
+import { DEPARTMENTS, PROGRAMS, PROGRAM_LEVELS } from "@/lib/catalog";
 import { isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
 import { Download } from "lucide-react";
@@ -17,7 +17,7 @@ export default function ReportsPage() {
 
   const filtered = useMemo(() => all.filter((c) =>
     (dept === "all" || c.departmentId === dept) &&
-    (prog === "all" || c.programId === prog) &&
+    (prog === "all" || PROGRAMS.find((p) => p.id === c.programId)?.name === prog) &&
     (sup === "all" || c.supervisorId === sup) &&
     (stage === "all" || c.currentStageId === stage)), [all, dept, prog, sup, stage]);
 
@@ -60,7 +60,7 @@ export default function ReportsPage() {
           <Field label="Program">
             <select className={inputCls} value={prog} onChange={(e) => setProg(e.target.value)}>
               <option value="all">All programs</option>
-              {PROGRAMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {PROGRAM_LEVELS.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </Field>
           <Field label="Stage">

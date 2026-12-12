@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
 import { useStore, visibleCases, stageOf, downloadCsv } from "@/lib/store";
-import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
+import { DEPARTMENTS, PROGRAMS, PROGRAM_LEVELS } from "@/lib/catalog";
 import { Card, Btn, Badge, Field, inputCls, Empty, ProgressBar } from "@/components/ui";
 import { Download, Search } from "lucide-react";
 
@@ -23,7 +23,7 @@ export default function CasesPage() {
     let list = all.filter((c) => {
       if (q && !(c.title + c.caseRef + c.studentName + c.researchArea).toLowerCase().includes(q.toLowerCase())) return false;
       if (dept !== "all" && c.departmentId !== dept) return false;
-      if (prog !== "all" && c.programId !== prog) return false;
+      if (prog !== "all" && PROGRAMS.find((p) => p.id === c.programId)?.name !== prog) return false;
       if (stage !== "all" && c.currentStageId !== stage) return false;
       return true;
     });
@@ -80,7 +80,7 @@ export default function CasesPage() {
           <Field label="Program">
             <select className={inputCls} value={prog} onChange={(e) => { setProg(e.target.value); setPage(1); }}>
               <option value="all">All programs</option>
-              {PROGRAMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {PROGRAM_LEVELS.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </Field>
           <Field label="Stage">

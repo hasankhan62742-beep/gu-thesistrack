@@ -240,6 +240,12 @@ export const PROGRAMS: Program[] = [
   }
 ];
 
+/** Unique program names for filter dropdowns. PROGRAMS itself is
+ *  per-department (Mathematics MPhil, English MPhil, …), so rendering
+ *  PROGRAMS directly in a filter shows each name once per department —
+ *  the duplicate "MPhil, PhD, MS, MPhil, PhD, MS" bug. */
+export const PROGRAM_LEVELS: string[] = [...new Set(PROGRAMS.map((p) => p.name))];
+
 export const STAGES: WorkflowStage[] = [
   {
     "id": "stage-01",
