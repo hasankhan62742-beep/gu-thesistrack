@@ -9,8 +9,124 @@ import { DEPARTMENTS, PROGRAMS } from "@/lib/catalog";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Loading, ProgressBar, SealBadge } from "@/components/ui";
 import { CheckCircle2, Circle, Clock, AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
 
-const TABS = ["Overview", "Timeline", "Student", "Supervisor", "Synopsis", "BASR Decisions", "Progress", "Documents", "Compliance", "Examiner & Viva", "Activity"] as const;
+const TABS = ["Overview", "Timeline", "Student", "Supervisor", "Synopsis", "BASR Decisions", "Progress", "Documents", "Compliance", "Similarity", "Examiner & Viva", "Activity"] as const;
 type Tab = (typeof TABS)[number];
+
+type SimilarityReport = Awaited<ReturnType<typeof apiClient.listSimilarityReports>>[number];
+
+// Similarity (Turnitin) report with a donut chart. Honest by design:
+// the percentage shown is exactly the one stored on a recorded report;
+// with no report the ring stays grey, the centre shows "—", and no
+// percentage or source is ever invented. The similarity percentage
+// never determines misconduct — a human reviews every report.
+function SimilarityReportSection({ caseRef, live }: { caseRef: string; live: boolean }) {
+  const [reports, setReports] = useState<SimilarityReport[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    if (!live) { setReports([]); return; }
+    let cancelled = false;
+    apiClient.listSimilarityReports()
+      .then((rows) => { if (!cancelled) setReports(rows.filter((r) => r.case_ref === caseRef)); })
+      .catch((e) => { if (!cancelled) { setReports([]); setLoadError(e instanceof Error ? e.message : "Could not load similarity reports."); } });
+    return () => { cancelled = true; };
+  }, [caseRef, live]);
+
+  const latest = reports && reports.length > 0 ? reports[0] : null;
+  const pct = latest ? Math.min(100, Math.max(0, latest.similarity_percent)) : null;
+  const R = 70;
+  const CIRC = 2 * Math.PI * R;
+  const matched = pct === null ? 0 : (pct / 100) * CIRC;
+
+  return (
+    <Card className="p-6">
+      <h2 className="text-[20px] font-semibold text-navy-900">Similarity Report (Turnitin)</h2>
+      <p className="mt-2 text-sm text-muted">
+        The similarity percentage shows how much of the thesis matches other sources.
+        It never determines misconduct by itself — the supervisor and BASR review the
+        highlighted sources and decide.
+      </p>
+      {reports === null ? (
+        <p className="mt-4 text-sm text-muted">Loading similarity reports…</p>
+      ) : (
+        <div className="mt-5 flex flex-wrap items-start gap-8">
+          <figure className="shrink-0">
+            <svg width="180" height="180" viewBox="0 0 180 180" role="img"
+              aria-label={pct === null
+                ? "Similarity chart: no report available yet, so no percentage is shown."
+                : `Similarity chart: ${pct}% matched content, ${100 - pct}% original content.`}>
+              <circle cx="90" cy="90" r={R} fill="none" stroke="#E2E8F0" strokeWidth="22" />
+              {pct !== null ? (
+                <>
+                  <circle cx="90" cy="90" r={R} fill="none" stroke="#1E7A46" strokeWidth="22"
+                    strokeDasharray={`${CIRC - matched} ${matched}`} strokeDashoffset={CIRC * 0.25 - matched}
+                    transform="rotate(0 90 90)" />
+                  <circle cx="90" cy="90" r={R} fill="none" stroke="#EF7F22" strokeWidth="22"
+                    strokeDasharray={`${matched} ${CIRC - matched}`} strokeDashoffset={CIRC * 0.25} />
+                </>
+              ) : null}
+              <text x="90" y="88" textAnchor="middle" fontSize="30" fontWeight="700" fill="#192F59">
+                {pct === null ? "—" : `${pct}%`}
+              </text>
+              <text x="90" y="112" textAnchor="middle" fontSize="12" fill="#64748B">Similarity</text>
+            </svg>
+            <figcaption className="mt-1 text-center text-xs text-muted">
+              {pct === null ? "No similarity report yet" : `${pct}% matched · ${100 - pct}% original`}
+            </figcaption>
+          </figure>
+          <div className="min-w-[260px] flex-1">
+            {pct === null ? (
+              <>
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-[#A34E08]">
+                  Turnitin is not connected yet. When the university provides its Turnitin
+                  licence/API access, the similarity report will appear here.
+                </p>
+                {loadError ? <p className="mt-2 text-xs text-muted">Reports could not be loaded ({loadError}).</p> : null}
+                <h3 className="mt-4 font-semibold text-navy-900">Matched sources</h3>
+                <p className="mt-1 text-sm text-muted">
+                  No matched sources to show. Once a report is recorded, the highlighted
+                  sources from that report will be listed here.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="font-semibold text-navy-900">Breakdown</h3>
+                <ul className="mt-2 space-y-1.5 text-sm">
+                  <li className="flex items-center gap-2">
+                    <span aria-hidden="true" className="inline-block h-3 w-3 rounded-sm" style={{ background: "#EF7F22" }} />
+                    Matched content — <span className="tnum font-semibold text-navy-900">{pct}%</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span aria-hidden="true" className="inline-block h-3 w-3 rounded-sm" style={{ background: "#1E7A46" }} />
+                    Original content — <span className="tnum font-semibold text-navy-900">{100 - pct}%</span>
+                  </li>
+                </ul>
+                <h3 className="mt-4 font-semibold text-navy-900">Report details</h3>
+                <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+                  <div><dt className="text-muted">Provider</dt><dd className="font-medium text-navy-900">{latest?.provider}</dd></div>
+                  <div><dt className="text-muted">Report date</dt><dd className="font-medium text-navy-900">{latest?.report_date ?? "—"}</dd></div>
+                  <div><dt className="text-muted">Reviewing officer</dt><dd className="font-medium text-navy-900">{latest?.reviewing_officer ?? "Not assigned yet"}</dd></div>
+                  <div><dt className="text-muted">Review decision</dt><dd className="font-medium text-navy-900">{(latest?.review_decision ?? "pending").replace(/_/g, " ")}</dd></div>
+                </dl>
+                <h3 className="mt-4 font-semibold text-navy-900">Matched sources</h3>
+                <p className="mt-1 text-sm text-muted">
+                  The highlighted sources are in the provider&apos;s full report for this
+                  case. Only the recorded percentage and review outcome are stored here;
+                  no source is listed unless it comes from that report.
+                </p>
+                {reports.length > 1 ? (
+                  <p className="mt-2 text-xs text-muted">{reports.length} reports recorded for this case; the chart shows the most recent one.</p>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      <Link href="/integrity" className="mt-5 inline-block text-sm font-medium text-emerald-700 hover:underline">
+        Open the Research Integrity workspace
+      </Link>
+    </Card>
+  );
+}
 
 export default function CaseDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -457,6 +573,10 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             <Link href="/compliance" className="mt-4 inline-block rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">Open Compliance Assistant</Link>
             <p className="mt-3 text-sm text-muted">Submissions for this case: {subs.length} ({subs.map((s) => `${s.kind.replace("_", " ")}: ${s.status.replace("_", " ")}`).join("; ") || "none"}).</p>
           </Card>
+        ) : null}
+
+        {tab === "Similarity" ? (
+          <SimilarityReportSection caseRef={c.caseRef} live={store.live} />
         ) : null}
 
         {tab === "Examiner & Viva" ? (
