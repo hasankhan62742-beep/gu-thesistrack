@@ -332,7 +332,7 @@ def record_result(viva_id: str, body: schemas.VivaResultCreate,
         reason=(f"Viva result: {label}."
                 + (f" Corrections: {corrections}" if corrections else "")
                 + (f" Remarks: {remarks}" if remarks else "")),
-        new_status=new_status)
+        new_status=new_status, email=False)
     write_audit(db, tenant_id=user.tenant_id, actor=user,
                 action="viva.result", resource_type="research_case",
                 resource_id=case.id,

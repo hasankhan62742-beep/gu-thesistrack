@@ -417,7 +417,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
           <Card className="p-6">
             <h2 className="text-[20px] font-semibold text-navy-900">{c.supervisorName || "No supervisor assigned yet"}</h2>
             <p className="mt-1 text-sm text-muted">Supervisor of {c.caseRef}{c.coSupervisorName ? ` · Co-supervisor: ${c.coSupervisorName}` : ""}. Assigned scholars, pending reviews and meeting records live in the Supervisor Workspace.</p>
-            {store.live && ["coordinator", "hod", "dean", "university_admin", "super_admin"].includes(store.user?.role ?? "") ? (
+            {store.live && ["coordinator", "hod", "dean", "university_admin", "super_admin"].some((r) => (store.user?.roles?.length ? store.user.roles : [store.user?.role ?? ""]).includes(r)) ? (
               <div className="mt-5 border-t border-line pt-4">
                 <p className="text-sm font-medium text-navy-900">Assign / change supervisor</p>
                 {directory.length === 0 ? (

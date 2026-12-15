@@ -248,23 +248,23 @@ def record_decision(body: schemas.BasrDecisionCreate,
             db, user, case, to_order=11, action="basr_decision",
             reason=(f"BASR decision {label} ({approval_ref})."
                     + (f" Conditions: {conditions}" if conditions else "")
-                    + (f" Remarks: {remarks}" if remarks else "")))
+                    + (f" Remarks: {remarks}" if remarks else "")), email=False)
     elif body.decision_type == "revision_required":
         apply_stage_move(
             db, user, case, to_order=4, action="basr_decision",
             reason=f"BASR decision revision required ({approval_ref}). {remarks}",
-            new_status="revision_requested")
+            new_status="revision_requested", email=False)
     elif body.decision_type == "deferred":
         # Stays in the queue, under review, with the reason on record.
         apply_stage_move(
             db, user, case, to_order=max(order, 9), action="basr_decision",
             reason=f"BASR decision deferred ({approval_ref}). {remarks}",
-            new_status="under_review")
+            new_status="under_review", email=False)
     else:  # rejected — closed
         apply_stage_move(
             db, user, case, to_order=10, action="basr_decision",
             reason=f"BASR decision rejected ({approval_ref}). {remarks}",
-            new_status="rejected")
+            new_status="rejected", email=False)
     db.add(models.AuditLog(
         tenant_id=user.tenant_id, actor_id=user.id, actor_email=user.email,
         action="basr.decision", resource_type="research_case",

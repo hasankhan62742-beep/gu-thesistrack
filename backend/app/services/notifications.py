@@ -68,6 +68,20 @@ class NotificationService:
     def is_live(self) -> bool:
         return self.mode == "live"
 
+    @property
+    def email_is_live(self) -> bool:
+        """Workflow email is live in production (owner order 15 Dec 2026)
+        even while NOTIFICATION_MODE=demo keeps WhatsApp simulated.
+        Kill switch: WORKFLOW_EMAIL_NOTIFICATIONS=off."""
+        if os.environ.get("WORKFLOW_EMAIL_NOTIFICATIONS", "").lower() in (
+                "off", "false", "0", "no"):
+            return False
+        if self.mode == "live":
+            return True
+        return (os.environ.get("ENVIRONMENT", "").lower() == "production"
+                and bool(os.environ.get("BREVO_API_KEY")
+                         or os.environ.get("RESEND_API_KEY")))
+
     def _record(self, **kw) -> NotificationRecord:
         msg = NotificationRecord(**kw)
         self.outbox.append(msg)
@@ -260,3 +274,42 @@ def verify_whatsapp_signature(payload: bytes, signature: str, app_secret: str | 
         return False
     expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature[len("sha256="):])
+
+
+def drain_pending_email(tenant_id: str, limit: int = 20) -> dict:
+    """Deliver queued workflow email for one tenant (background thread).
+
+    Runs after the workflow transaction commits (see transitions.py
+    after_commit hook), with its own session + RLS tenant context.
+    Never raises into the request path."""
+    import logging
+    log = logging.getLogger(__name__)
+    svc = NotificationService()
+    if not svc.email_is_live:
+        return {"claimed": 0, "sent": 0, "failed": 0, "dead_lettered": 0}
+    try:
+        from types import SimpleNamespace
+        from ..database import SessionLocal
+        from ..rls import install_rls_context
+        from . import outbox as outbox_svc
+        db = SessionLocal()
+        try:
+            install_rls_context(db, SimpleNamespace(
+                id="system-email-drain", tenant_id=tenant_id,
+                roles=["university_admin"]))
+            def _sender(row):
+                rec = svc._send_email_resend(row.recipient, row.event_type,
+                                             row.title, row.body)
+                if rec.status == "sent":
+                    return outbox_svc.SendResult(
+                        sent=True, provider_message_id=rec.external_id)
+                return outbox_svc.SendResult(sent=False, error=rec.detail)
+            summary = outbox_svc.drain(db, _sender, limit=limit,
+                                       tenant_id=tenant_id)
+            log.info("workflow email drain tenant=%s %s", tenant_id, summary)
+            return summary
+        finally:
+            db.close()
+    except Exception:
+        log.exception("workflow email drain failed tenant=%s", tenant_id)
+        return {"claimed": 0, "sent": 0, "failed": 0, "dead_lettered": 0}

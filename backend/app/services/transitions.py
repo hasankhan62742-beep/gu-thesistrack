@@ -23,6 +23,10 @@ Rules (default-deny, audit-hardening preserved):
 """
 from __future__ import annotations
 
+import hashlib
+import logging
+import os
+import threading
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -30,6 +34,9 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..auth import CurrentUser, resolve_student_id, resolve_supervisor_id
 from . import workflow as wf
+
+logger = logging.getLogger(__name__)
+APP_URL = os.environ.get("APP_PUBLIC_URL", "https://gu-thesistrack.vercel.app")
 
 BASR_STAGE_ORDERS = {8, 9, 10}
 BASR_GATE_ORDER = 10  # advancing FROM here requires a BASR decision
@@ -241,9 +248,79 @@ def check_transition(db: Session, user: CurrentUser, case, action: str,
     return False, f"Unknown action '{action}'. Use 'advance' or 'return'.", 422
 
 
+def _email_enabled() -> bool:
+    return os.environ.get("WORKFLOW_EMAIL_NOTIFICATIONS", "").lower() not in (
+        "off", "false", "0", "no")
+
+
+def _enqueue_workflow_emails(db: Session, *, tenant_id: str,
+                             case_id: str | None, user_ids: list[str],
+                             event_type: str, title: str, body: str) -> int:
+    """Queue an English email per recipient in the transactional outbox.
+
+    Deduped per event+case+recipient+content, so a retried request can
+    never double-email, while a genuinely new event (new stage/decision)
+    has different content and emails again. A failure here must never
+    break the workflow transaction: each enqueue runs in a SAVEPOINT
+    and errors are logged, not raised."""
+    if not _email_enabled() or not user_ids:
+        return 0
+    from .outbox import enqueue_email
+    queued = 0
+    users = {u.id: u for u in db.query(models.User).filter(
+        models.User.id.in_(user_ids),
+        models.User.tenant_id == tenant_id).all()}
+    for uid in user_ids:
+        user = users.get(uid)
+        if user is None or not user.email or user.is_active is False:
+            continue
+        dedup = "wf-" + hashlib.sha256(
+            f"{tenant_id}|{event_type}|{case_id}|{uid}|{title}|{body}"
+            .encode()).hexdigest()[:48]
+        link = f"{APP_URL}/cases/{case_id}" if case_id else APP_URL
+        email_body = (
+            f"Assalam-o-Alaikum {user.full_name},\n\n{body}\n\n"
+            f"Open GU ThesisTrack to see the details:\n{link}\n\n"
+            "This is an automatic notification from GU ThesisTrack "
+            "(Research Lifecycle & Thesis Governance), proposed for "
+            "Ghazi University. Please do not reply to this email.")
+        try:
+            with db.begin_nested():
+                enqueue_email(
+                    db, tenant_id=tenant_id, event_type=event_type,
+                    recipient_email=user.email,
+                    title=f"GU ThesisTrack — {title}", body=email_body,
+                    dedup_key=dedup)
+            queued += 1
+            db.info.setdefault("workflow_email_tenants", set()).add(tenant_id)
+        except Exception:
+            logger.exception("workflow email enqueue failed event=%s user=%s",
+                             event_type, uid)
+    return queued
+
+
+def _after_commit_drain(session) -> None:
+    tenants = session.info.pop("workflow_email_tenants", None)
+    if not tenants:
+        return
+    from .notifications import NotificationService, drain_pending_email
+    if not NotificationService().email_is_live:
+        return  # stays queued; admin drain / later live mode delivers
+    for tenant_id in tenants:
+        threading.Thread(target=drain_pending_email, args=(tenant_id,),
+                         daemon=True, name="workflow-email-drain").start()
+
+
+from sqlalchemy import event as _sa_event
+from sqlalchemy.orm import Session as _OrmSession
+_sa_event.listen(_OrmSession, "after_commit", _after_commit_drain)
+
+
 def notify_case_parties(db: Session, case, *, event_type: str, title: str,
-                        body: str, exclude_user_id: str | None = None) -> int:
-    """Real in-app notification rows for the student + supervisor."""
+                        body: str, exclude_user_id: str | None = None,
+                        email: bool = True) -> int:
+    """Real in-app notification rows for the student + supervisor,
+    plus a queued email to each recipient (never the actor)."""
     user_ids: list[str] = []
     student = db.query(models.ResearchStudent).filter(
         models.ResearchStudent.id == case.student_id,
@@ -256,22 +333,25 @@ def notify_case_parties(db: Session, case, *, event_type: str, title: str,
             models.Supervisor.tenant_id == case.tenant_id).first()
         if sup and sup.user_id:
             user_ids.append(sup.user_id)
-    created = 0
-    for uid in dict.fromkeys(user_ids):
-        if uid == exclude_user_id:
-            continue
+    recipients = [uid for uid in dict.fromkeys(user_ids)
+                  if uid != exclude_user_id]
+    for uid in recipients:
         db.add(models.Notification(
             tenant_id=case.tenant_id, user_id=uid, case_id=case.id,
             event_type=event_type, channel="in_app", title=title,
             body=body, status="sent"))
-        created += 1
-    return created
+    if email:
+        _enqueue_workflow_emails(
+            db, tenant_id=case.tenant_id, case_id=case.id,
+            user_ids=recipients, event_type=event_type, title=title, body=body)
+    return len(recipients)
 
 
 def apply_stage_move(db: Session, user: CurrentUser, case, *,
                      to_order: int, action: str, reason: str | None,
                      override: bool = False,
-                     new_status: str | None = None) -> models.CaseStageHistory:
+                     new_status: str | None = None,
+                     email: bool = True) -> models.CaseStageHistory:
     """Mutate the case to `to_order` + history + audit + notifications.
 
     Caller commits. Progress is derived from the stored stage.
@@ -303,7 +383,7 @@ def apply_stage_move(db: Session, user: CurrentUser, case, *,
         body=(f"Your case {case.case_ref} moved from stage {from_order} "
               f"({from_name}) to stage {to_order} ({to_name})."
               + (f" Reason: {reason.strip()}" if reason and reason.strip() else "")),
-        exclude_user_id=user.id)
+        exclude_user_id=user.id, email=email)
     db.flush()
     return history
 
@@ -339,15 +419,19 @@ def case_party_user_ids(db: Session, case) -> list[str]:
 
 def notify_users(db: Session, *, tenant_id: str, case_id: str | None,
                  user_ids: list[str], event_type: str, title: str,
-                 body: str, exclude_user_id: str | None = None) -> int:
-    """Real in-app notification rows for specific users (deduped)."""
-    created = 0
-    for uid in dict.fromkeys(user_ids):
-        if not uid or uid == exclude_user_id:
-            continue
+                 body: str, exclude_user_id: str | None = None,
+                 email: bool = True) -> int:
+    """Real in-app notification rows for specific users (deduped),
+    plus a queued email to each recipient (never the actor)."""
+    recipients = [uid for uid in dict.fromkeys(user_ids)
+                  if uid and uid != exclude_user_id]
+    for uid in recipients:
         db.add(models.Notification(
             tenant_id=tenant_id, user_id=uid, case_id=case_id,
             event_type=event_type, channel="in_app", title=title,
             body=body, status="sent"))
-        created += 1
-    return created
+    if email:
+        _enqueue_workflow_emails(
+            db, tenant_id=tenant_id, case_id=case_id, user_ids=recipients,
+            event_type=event_type, title=title, body=body)
+    return len(recipients)

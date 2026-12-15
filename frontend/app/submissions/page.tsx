@@ -17,14 +17,14 @@ export default function SubmissionsPage() {
   const [reviewNote, setReviewNote] = useState<Record<string, string>>({});
 
   const mySubs = store.submissions.filter((s) => cases.some((c) => c.id === s.caseId));
-  const isStudent = store.user?.role === "student";
+  const isStudent = (store.user?.roles?.length ? store.user.roles : [store.user?.role ?? ""]).includes("student");
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const c = cases.find((x) => x.id === caseId);
     if (!c) return;
     if (!title.trim()) { setMsg("Enter a submission title."); return; }
-    if (!can(store, "submit_case") && store.user?.role !== "student") {
+    if (!can(store, "submit_case") && !isStudent) {
       store.deny("submit_case", "Only the student role submits cases in demo mode.", c.caseRef);
       setMsg("Your role cannot submit. Switch to a student account (e.g. stu1) to submit.");
       return;

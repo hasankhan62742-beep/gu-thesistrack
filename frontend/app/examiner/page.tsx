@@ -12,7 +12,7 @@ import { UserCheck } from "lucide-react";
 export default function ExaminerPage() {
   const store = useStore();
   const cases = visibleCases(store);
-  const isExaminer = store.user?.role === "external_examiner";
+  const isExaminer = (store.user?.roles?.length ? store.user.roles : [store.user?.role ?? ""]).includes("external_examiner");
   const [form, setForm] = useState<Record<string, { recommendation: string; originality: number; methodology: number; presentation: number; comments: string }>>({});
   const [msg, setMsg] = useState("");
 

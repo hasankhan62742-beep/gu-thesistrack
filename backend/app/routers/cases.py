@@ -19,7 +19,8 @@ from ..database import get_db
 from .. import models, schemas
 from ..services import workflow as wf
 from ..services.transitions import (
-    apply_stage_move, check_transition, notify_case_parties, stage_order_of,
+    apply_stage_move, check_transition, notify_case_parties, notify_users,
+    stage_order_of,
 )
 
 
@@ -345,13 +346,23 @@ def create_case(body: schemas.CaseCreate, db: Session = Depends(get_db),
         details=(f"Case {case.case_ref} created: {case.title}"
                  + (" [duplicate-active override]"
                     if active is not None else ""))))
-    if sup is not None or co is not None:
-        notify_case_parties(
-            db, case, event_type="case.created",
-            title=f"Research case {case.case_ref} started",
-            body=(f"Case {case.case_ref} ({case.title}) has been "
-                  "started at stage 1."),
-            exclude_user_id=user.id)
+    notify_case_parties(
+        db, case, event_type="case.created",
+        title=f"Research case {case.case_ref} started",
+        body=(f"Case {case.case_ref} ({case.title}) has been "
+              "started at stage 1."),
+        exclude_user_id=user.id)
+    coordinator_ids = [r[0] for r in db.query(models.UserRole.user_id)
+                       .join(models.Role, models.Role.id == models.UserRole.role_id)
+                       .filter(models.UserRole.tenant_id == user.tenant_id,
+                               models.Role.name == "coordinator").all()]
+    notify_users(
+        db, tenant_id=user.tenant_id, case_id=case.id,
+        user_ids=coordinator_ids, event_type="case.created",
+        title=f"New research case {case.case_ref} started",
+        body=(f"Case {case.case_ref} ({case.title}) has been started "
+              "at stage 1 and awaits coordinator action."),
+        exclude_user_id=user.id)
     db.commit()
     db.refresh(case)
     return _case_out(db, case)
@@ -473,12 +484,12 @@ def assign_supervisor(case_id: str, body: schemas.AssignSupervisorRequest,
               f"Co-supervisor: {_name(co)}."),
         exclude_user_id=user.id)
     if co is not None and co.user_id != user.id:
-        db.add(models.Notification(
-            tenant_id=user.tenant_id, user_id=co.user_id, case_id=case.id,
-            event_type="case.supervisor_assigned", channel="in_app",
+        notify_users(
+            db, tenant_id=user.tenant_id, case_id=case.id,
+            user_ids=[co.user_id], event_type="case.supervisor_assigned",
             title=f"You are co-supervisor for {case.case_ref}",
             body=f"Case {case.case_ref} ({case.title}).",
-            status="sent"))
+            exclude_user_id=user.id)
     db.commit()
     db.refresh(case)
     return _case_out(db, case)
@@ -565,6 +576,11 @@ def add_case_comment(case_id: str, body: schemas.CaseCommentCreate,
         action="case.comment", resource_type="research_case",
         resource_id=case.id,
         details=f"Comment on {case.case_ref}: {text[:160]}"))
+    notify_case_parties(
+        db, case, event_type="case.comment",
+        title=f"New comment on {case.case_ref}",
+        body=f"A new comment was added to case {case.case_ref}: {text[:300]}",
+        exclude_user_id=user.id)
     db.commit(); db.refresh(row)
     return schemas.CaseCommentOut(
         id=row.id, case_id=row.case_id, author_id=row.author_id,

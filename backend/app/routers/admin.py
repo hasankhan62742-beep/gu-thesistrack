@@ -60,12 +60,12 @@ def drain_outbox(limit: int = Query(20, ge=1, le=100),
     Refuses to run while email is not live — burning retry attempts on
     messages that were never really attempted would be dishonest
     bookkeeping. Messages simply stay queued until live mode is on."""
-    if not _email_service.is_live or EMAIL_PROVIDER not in ("resend", "brevo"):
+    if not _email_service.email_is_live:
         raise HTTPException(
             409,
-            "Email delivery is not live (NOTIFICATION_MODE != live or "
-            "EMAIL_PROVIDER not resend/brevo); queued messages stay pending and "
-            "no delivery is attempted.",
+            "Email delivery is not live (needs production/live mode plus a "
+            "Brevo or Resend API key, and WORKFLOW_EMAIL_NOTIFICATIONS not "
+            "off); queued messages stay pending and no delivery is attempted.",
         )
 
     def _sender(row: models.OutboxMessage) -> outbox_svc.SendResult:

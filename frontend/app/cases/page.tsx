@@ -37,7 +37,8 @@ export default function CasesPage() {
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const shown = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const title = store.user?.role === "student" ? "My Research" : "Research Cases";
+  const isStudent = (store.user?.roles?.length ? store.user.roles : [store.user?.role ?? ""]).includes("student");
+  const title = isStudent && !(store.user?.roles?.length && store.user.roles.length > 1) ? "My Research" : "Research Cases";
 
   const exportCsv = () => {
     downloadCsv("gu-thesistrack-cases.csv",
@@ -55,7 +56,7 @@ export default function CasesPage() {
         <div>
           <h1 className="text-[28px] leading-tight font-bold text-navy-900">{title}</h1>
           <p className="mt-1 text-sm text-muted">
-            {store.user?.role === "student"
+            {isStudent
               ? "Only your own case(s) are visible to the student role."
               : "All cases visible to your role in the current tenant."}{" "}
             {filtered.length} of {all.length} shown.

@@ -22,10 +22,10 @@ function errText(e: unknown): string {
 
 export default function IntakePanel() {
   const store = useStore();
-  const role = store.user?.role;
-  const isStudent = role === "student";
-  const canManage = role === "coordinator" || role === "university_admin"
-    || role === "super_admin";
+  const roles = store.user?.roles?.length ? store.user.roles : [store.user?.role ?? ""];
+  const isStudent = roles.includes("student");
+  const canManage = ["coordinator", "university_admin", "super_admin"]
+    .some((r) => roles.includes(r));
 
   const [intake, setIntake] = useState<IntakeStatus | null>(null);
   const [students, setStudents] = useState<StudentRecord[]>([]);
