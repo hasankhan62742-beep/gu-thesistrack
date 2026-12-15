@@ -45,6 +45,29 @@ app = FastAPI(
 # limit breach into a 429 instead of an unhandled 500.
 app.state.limiter = auth_limiter
 
+# CORS origins come from the environment (comma-separated). Production must
+# list the deployed frontend; localhost is the local-dev default only.
+# resolve_cors_origins() drops wildcards/localhost in production and falls
+# back to the single Vercel origin when the list would otherwise be empty.
+_CORS_ORIGINS = resolve_cors_origins()
+
+
+def _cors_headers(request: Request) -> dict:
+    """CORS headers for error responses built OUTSIDE CORSMiddleware.
+
+    Starlette's ServerErrorMiddleware (which runs the Exception handler)
+    wraps CORSMiddleware, so an unhandled 500 otherwise reaches the
+    browser with no Access-Control-Allow-Origin and surfaces only as
+    "Failed to fetch", hiding the real error (seen in production
+    15 Dec 2026). Echo the origin only when it is allowlisted.
+    """
+    origin = request.headers.get("origin", "")
+    if origin and origin in _CORS_ORIGINS:
+        return {"Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Credentials": "true",
+                "Vary": "Origin"}
+    return {}
+
 
 @app.exception_handler(Exception)
 async def _migration_pending_handler(request: Request, exc: Exception):
@@ -56,12 +79,16 @@ async def _migration_pending_handler(request: Request, exc: Exception):
     Everything else falls through to the generic no-leak handler."""
     pgcode = getattr(getattr(exc, "orig", None), "pgcode", None)
     if pgcode in ("42703", "42P01"):
-        return JSONResponse(status_code=503, content={"detail": (
+        return JSONResponse(status_code=503, headers=_cors_headers(request),
+                            content={"detail": (
             "A database migration has not been applied yet, so this "
             "feature is temporarily unavailable. Please ask the "
             "administrator to run the latest migration in "
             "db/migrations (see docs/DEPLOYMENT.md).")})
-    return await generic_exception_handler(request, exc)
+    response = await generic_exception_handler(request, exc)
+    for key, value in _cors_headers(request).items():
+        response.headers[key] = value
+    return response
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # Layer 1 perimeter: never leak stack traces / internals on unhandled
 # errors (handled by _migration_pending_handler above, which delegates
@@ -78,12 +105,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=422, content={"detail": errors})
 app.add_middleware(JsonBodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
-
-# CORS origins come from the environment (comma-separated). Production must
-# list the deployed frontend; localhost is the local-dev default only.
-# resolve_cors_origins() drops wildcards/localhost in production and falls
-# back to the single Vercel origin when the list would otherwise be empty.
-_CORS_ORIGINS = resolve_cors_origins()
 
 app.add_middleware(
     CORSMiddleware,

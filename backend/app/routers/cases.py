@@ -2,9 +2,11 @@
 access enforced), intake creation (student own case / coordinator or
 admin for any student), supervisor assignment, and stage transitions
 via the workflow engine."""
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .. import intake as intake_svc
 from ..auth import (
@@ -20,6 +22,32 @@ from ..services.transitions import (
     apply_stage_move, check_transition, notify_case_parties, stage_order_of,
 )
 
+
+def _starting_case_seq(db: Session, tenant_id: str, prefix: str) -> int:
+    """Next case_ref sequence from the highest VISIBLE suffix + 1.
+
+    Under enforced RLS a student only sees their own cases, so this can
+    understate the true tenant maximum (that is exactly how a duplicate
+    TT-GU-2026-0001 was generated in production on 15 Dec 2026: the
+    student's visible count was 0). Callers must therefore treat this
+    only as a starting point and retry on the unique constraint.
+    Soft-deleted rows are included: uq_case_tenant_ref covers all rows.
+    """
+    refs = [r[0] for r in db.query(models.ResearchCase.case_ref).filter(
+        models.ResearchCase.tenant_id == tenant_id,
+        models.ResearchCase.case_ref.like(prefix + "%")).all()]
+    best = 0
+    for ref in refs:
+        m = re.fullmatch(re.escape(prefix) + r"(\d+)", ref or "")
+        if m:
+            best = max(best, int(m.group(1)))
+    return best + 1
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    pgcode = getattr(getattr(exc, "orig", None), "pgcode", None)
+    return pgcode == "23505" or "unique" in str(
+        getattr(exc, "orig", exc)).lower()
 
 def _case_out(db: Session, r: models.ResearchCase) -> schemas.CaseOut:
     """Case + stored stage + display names (student/supervisor/dept)."""
@@ -273,21 +301,39 @@ def create_case(body: schemas.CaseCreate, db: Session = Depends(get_db),
                  "continue that case instead of starting another.")
 
     _link_program(db, student, body.program_level)
-    count = db.query(models.ResearchCase).filter(
-        models.ResearchCase.tenant_id == user.tenant_id).count()
-    case = models.ResearchCase(
-        tenant_id=user.tenant_id,
-        case_ref=f"TT-GU-2026-{count + 1:04d}",
-        student_id=student.id, title=body.title.strip(),
-        research_area=(body.research_area or "").strip() or None,
-        program_level=body.program_level,
-        supervisor_id=body.supervisor_id,
-        co_supervisor_id=body.co_supervisor_id,
-        current_stage_order=1,
-        stage_entered_at=datetime.now(timezone.utc),
-        current_status="not_started", progress_percent=0)
-    db.add(case)
-    db.flush()
+    # case_ref: highest visible suffix + 1, then walk upward on unique
+    # conflicts. RLS hides other students' cases from a student session,
+    # so the visible maximum can lag the real one; the constraint is
+    # the arbiter. Each attempt runs in a savepoint so a conflict does
+    # not poison the request transaction (profile sync etc. survive).
+    prefix = f"TT-GU-{datetime.now(timezone.utc).year}-"
+    seq = _starting_case_seq(db, user.tenant_id, prefix)
+    case = None
+    for _attempt in range(200):
+        candidate = models.ResearchCase(
+            tenant_id=user.tenant_id,
+            case_ref=f"{prefix}{seq:04d}",
+            student_id=student.id, title=body.title.strip(),
+            research_area=(body.research_area or "").strip() or None,
+            program_level=body.program_level,
+            supervisor_id=body.supervisor_id,
+            co_supervisor_id=body.co_supervisor_id,
+            current_stage_order=1,
+            stage_entered_at=datetime.now(timezone.utc),
+            current_status="not_started", progress_percent=0)
+        try:
+            with db.begin_nested():
+                db.add(candidate)
+                db.flush()
+            case = candidate
+            break
+        except IntegrityError as exc:
+            if not _is_unique_violation(exc):
+                raise
+            seq += 1
+    if case is None:  # pragma: no cover - 200 consecutive collisions
+        raise HTTPException(
+            503, "Could not allocate a case reference. Please retry.")
     db.add(models.CaseStageHistory(
         tenant_id=user.tenant_id, case_id=case.id, from_stage_order=None,
         to_stage_order=1, action="created", actor_id=user.id,
