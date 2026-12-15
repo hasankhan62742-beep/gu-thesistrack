@@ -5,7 +5,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { pushToast } from "./toast";
-import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, hasValidAccessToken, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
+import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, hasStoredSession, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
 import { STAGES, COMPLIANCE_RULES, type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule } from "./catalog";
 export interface DemoAccount { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string }
 
@@ -123,6 +123,10 @@ export function can(state: StoreState, action: string): boolean {
 }
 
 interface StoreApi extends StoreState {
+  /** False until the persisted session has been restored on first load.
+   *  Route guards must wait for this before redirecting to /login,
+   *  otherwise every refresh bounces through the login page. */
+  hydrated: boolean;
   login: (username: string, password: string, accounts?: DemoAccount[]) => { ok: boolean; error?: string };
   /** Real JWT login against the API (live mode only). */
   loginLive: (email: string, password: string) => Promise<{ ok: boolean; error?: string; mfaRequired?: boolean; mfaToken?: string; emailNotVerified?: boolean }>;
@@ -200,8 +204,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           // from the API — demo/local rows can never leak into live mode.
           // Audit Round 2: an expired access token with no refresh
           // token must not restore a signed-in-looking shell.
-          const hasSession = hasValidAccessToken()
-            || Boolean(window.sessionStorage.getItem("tt_refresh_token"));
+          const hasSession = hasStoredSession();
           if (hasSession && parsed.user) {
             setState({ ...initialState(), user: parsed.user, tenantId: parsed.tenantId, live: true });
             void apiRef.current?.syncLiveData();
@@ -258,6 +261,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     const built: StoreApi = {
       ...state,
+      hydrated,
       login: (username, password, accounts) => {
         if (!isDemoMode) return { ok: false, error: "Sign in with your university email and password." };
         const acc = (accounts ?? []).find((a) => a.username === username.trim().toLowerCase());
@@ -727,7 +731,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
     };
     return built;
-  }, [state]);
+  }, [state, hydrated]);
 
   apiRef.current = api;
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

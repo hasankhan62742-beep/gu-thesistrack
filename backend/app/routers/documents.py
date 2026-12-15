@@ -227,11 +227,27 @@ _UPLOAD_ROLES = {"student", "supervisor", "co_supervisor", "coordinator",
                  "university_admin", "super_admin"}
 
 
-def _can_upload(user: CurrentUser) -> bool:
+def _can_upload(user: CurrentUser, db: Session | None = None,
+                case: models.ResearchCase | None = None,
+                category: str | None = None) -> bool:
     # Audit H1: read access alone never grants upload. Only the owning
     # student, assigned supervisor/co-supervisor (case check enforces
     # assignment), coordinator, or admin may add document versions.
-    return bool(_UPLOAD_ROLES & set(user.roles))
+    if _UPLOAD_ROLES & set(user.roles):
+        return True
+    # Narrow exception (owner rehearsal 16 Dec 2026): an external
+    # examiner ASSIGNED to this case may upload exactly one category —
+    # their evaluation_report — so stage 20 can advance. No other
+    # category, no unassigned case.
+    if (category == "evaluation_report" and db is not None and case is not None
+            and "external_examiner" in user.roles):
+        row = db.query(models.ExaminerAssignment).filter(
+            models.ExaminerAssignment.case_id == case.id,
+            models.ExaminerAssignment.examiner_user_id == user.id,
+            models.ExaminerAssignment.tenant_id == user.tenant_id,
+            models.ExaminerAssignment.status == "assigned").first()
+        return row is not None
+    return False
 
 
 def _can_read_doc(user: CurrentUser) -> bool:
@@ -280,11 +296,11 @@ async def upload_document(
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
-    if not _can_upload(user):
-        raise HTTPException(403, "You may not upload documents for this case")
     if category not in ALLOWED_CATEGORIES:
         raise HTTPException(400, f"Unknown category '{category}'. Allowed: {sorted(ALLOWED_CATEGORIES)}")
     case = _case_for(user, db, case_id)
+    if not _can_upload(user, db, case, category):
+        raise HTTPException(403, "You may not upload documents for this case")
 
     # Read with a hard size cap: reject oversized files before storing.
     chunks: list[bytes] = []
@@ -388,8 +404,6 @@ async def upload_document(
 @router.post("/upload-sessions", response_model=schemas.UploadSessionOut, status_code=201)
 def create_upload_session(body: schemas.UploadSessionCreate, db: Session = Depends(get_db),
                           user: CurrentUser = Depends(get_current_user)):
-    if not _can_upload(user):
-        raise HTTPException(403, "You may not upload documents for this case")
     if body.category not in ALLOWED_CATEGORIES:
         raise HTTPException(400, f"Unknown category '{body.category}'. Allowed: {sorted(ALLOWED_CATEGORIES)}")
     if body.declared_size_bytes > MAX_BYTES:
@@ -397,6 +411,8 @@ def create_upload_session(body: schemas.UploadSessionCreate, db: Session = Depen
     if body.declared_mime_type not in ALLOWED_MIME:
         raise HTTPException(415, f"Unsupported declared content type '{body.declared_mime_type}': only PDF and DOCX are accepted")
     case = _case_for(user, db, body.case_id)
+    if not _can_upload(user, db, case, body.category):
+        raise HTTPException(403, "You may not upload documents for this case")
     safe_name = _safe_filename(body.file_name)
     session = models.UploadSession(
         tenant_id=user.tenant_id, case_id=case.id, category=body.category,

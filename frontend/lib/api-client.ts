@@ -144,6 +144,36 @@ export function decodeJwtPayload(token: string): Record<string, unknown> {
   } catch { return {}; }
 }
 
+// Tokens persist in localStorage so a page refresh, a new tab, or a
+// browser restart keeps the session (owner request 16 Dec 2026: refresh
+// must stay on the same page, never bounce to /login). Sessions created
+// before this change kept tokens in sessionStorage — migrate on read.
+const ACCESS_KEY = "tt_token";
+const REFRESH_KEY = "tt_refresh_token";
+function readToken(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  const v = window.localStorage.getItem(key);
+  if (v) return v;
+  const legacy = window.sessionStorage.getItem(key);
+  if (legacy) {
+    window.localStorage.setItem(key, legacy);
+    window.sessionStorage.removeItem(key);
+  }
+  return legacy;
+}
+function writeToken(key: string, value: string): void {
+  window.localStorage.setItem(key, value);
+  window.sessionStorage.removeItem(key);
+}
+function removeToken(key: string): void {
+  window.localStorage.removeItem(key);
+  window.sessionStorage.removeItem(key);
+}
+/** True when any stored credential can restore the session on reload. */
+export function hasStoredSession(): boolean {
+  return hasValidAccessToken() || Boolean(readToken(REFRESH_KEY));
+}
+
 let refreshing: Promise<boolean> | null = null;
 
 /** Audit Round 2: access tokens live 15 minutes. On a 401 (outside the
@@ -153,7 +183,7 @@ async function tryRefresh(): Promise<boolean> {
   if (refreshing) return refreshing;
   refreshing = (async () => {
     try {
-      const refreshToken = window.sessionStorage.getItem("tt_refresh_token");
+      const refreshToken = readToken(REFRESH_KEY);
       if (!refreshToken) return false;
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -169,13 +199,13 @@ async function tryRefresh(): Promise<boolean> {
 
 async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   if (!isLiveBackend) throw new Error("Live backend not configured — set NEXT_PUBLIC_API_URL to connect to the FastAPI backend. Demo mode uses local data.");
-  const token = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_token") : null;
+  const token = typeof window !== "undefined" ? readToken(ACCESS_KEY) : null;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) },
   });
   if (res.status === 401 && !retried && !path.startsWith("/auth/")
-      && typeof window !== "undefined" && window.sessionStorage.getItem("tt_refresh_token")) {
+      && typeof window !== "undefined" && readToken(REFRESH_KEY)) {
     if (await tryRefresh()) return request<T>(path, init, true);
   }
   if (!res.ok) {
@@ -188,20 +218,20 @@ async function request<T>(path: string, init: RequestInit = {}, retried = false)
 /** True when the stored access token exists and has not expired. */
 export function hasValidAccessToken(): boolean {
   if (typeof window === "undefined") return false;
-  const token = window.sessionStorage.getItem("tt_token");
+  const token = readToken(ACCESS_KEY);
   if (!token) return false;
   const exp = decodeJwtPayload(token).exp;
   return typeof exp === "number" && exp * 1000 > Date.now();
 }
 
 function storeTokens(token: TokenResponse): void {
-  window.sessionStorage.setItem("tt_token", token.access_token);
-  if (token.refresh_token) window.sessionStorage.setItem("tt_refresh_token", token.refresh_token);
+  writeToken(ACCESS_KEY, token.access_token);
+  if (token.refresh_token) writeToken(REFRESH_KEY, token.refresh_token);
 }
 
 function clearTokens(): void {
-  window.sessionStorage.removeItem("tt_token");
-  window.sessionStorage.removeItem("tt_refresh_token");
+  removeToken(ACCESS_KEY);
+  removeToken(REFRESH_KEY);
 }
 
 export const api = {
@@ -271,7 +301,7 @@ export const api = {
   },
   /** Rotate the refresh token (access tokens live 15 minutes). */
   async refreshTokens(): Promise<TokenResponse> {
-    const refreshToken = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_refresh_token") : null;
+    const refreshToken = typeof window !== "undefined" ? readToken(REFRESH_KEY) : null;
     if (!refreshToken) throw new Error("No refresh token stored — sign in again.");
     const token = await request<TokenResponse>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
     storeTokens(token);
@@ -279,7 +309,7 @@ export const api = {
   },
   /** Server-side logout: revokes the refresh token, then clears storage. */
   async logout(): Promise<void> {
-    const refreshToken = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_refresh_token") : null;
+    const refreshToken = typeof window !== "undefined" ? readToken(REFRESH_KEY) : null;
     try {
       if (refreshToken) await request("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
     } catch { /* already logged out server-side; still clear local tokens */ }
@@ -403,7 +433,7 @@ export const api = {
     // verify the bytes actually in storage before it creates the
     // document record. No metadata exists before verification passes.
     if (!isLiveBackend) throw new Error("Live backend not configured.");
-    const token = typeof window !== "undefined" ? window.sessionStorage.getItem("tt_token") : null;
+    const token = typeof window !== "undefined" ? readToken(ACCESS_KEY) : null;
     const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     const buf = await file.arrayBuffer();
     const hashBuf = await crypto.subtle.digest("SHA-256", buf);

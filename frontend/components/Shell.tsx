@@ -119,8 +119,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const role = store.user?.role;
 
   useEffect(() => {
-    if (!store.user) router.replace("/login");
-  }, [store.user, router]);
+    // Wait for session restore: on refresh the store starts empty and
+    // rehydrates from storage a tick later — redirecting before that
+    // sent every refresh to /login even with a valid session.
+    if (store.hydrated && !store.user) router.replace("/login");
+  }, [store.hydrated, store.user, router]);
 
   // Profile picture/designation for the top bar: populated at login and
   // after a profile save; after a page reload the avatar is missing

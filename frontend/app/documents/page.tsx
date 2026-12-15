@@ -28,7 +28,14 @@ export default function DocumentsPage() {
   const [caseIdRaw, setCaseId] = useState("");
   const caseId = caseIdRaw || cases[0]?.id || "";
   const [name, setName] = useState("");
+  // An external examiner may upload only their evaluation report, and
+  // only for a case they are assigned to (server-enforced) — default
+  // and restrict the category list so the upload cannot bounce.
+  const roles = store.user?.roles?.length ? store.user.roles : (store.user?.role ? [store.user.role] : []);
+  const examinerOnly = roles.includes("external_examiner")
+    && !roles.some((r) => ["student", "supervisor", "co_supervisor", "coordinator", "university_admin", "super_admin"].includes(r));
   const [category, setCategory] = useState(CATEGORIES[0]);
+  useEffect(() => { if (examinerOnly) setCategory("Evaluation report"); }, [examinerOnly]);
   const [file, setFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState("");
   const [fileType, setFileType] = useState("");
@@ -117,9 +124,9 @@ export default function DocumentsPage() {
             <Field label="Document name">
               <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Synopsis — final draft" />
             </Field>
-            <Field label="Category">
+            <Field label="Category" hint={examinerOnly ? "As the assigned external examiner you can upload your evaluation report for this case." : undefined}>
               <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
-                {(isLiveBackend ? CATEGORIES.filter((c) => API_CATEGORY[c]) : CATEGORIES).map((c) => <option key={c}>{c}</option>)}
+                {(examinerOnly ? ["Evaluation report"] : isLiveBackend ? CATEGORIES.filter((c) => API_CATEGORY[c]) : CATEGORIES).map((c) => <option key={c}>{c}</option>)}
               </select>
             </Field>
             <Field label={`File (PDF or DOCX, max ${maxMb} MB)`} hint={fileName ? `Selected: ${fileName} (${fileType}, ${sizeKb} KB)` : "No file selected yet"}>
