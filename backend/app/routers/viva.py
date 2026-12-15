@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -47,6 +48,15 @@ RESULT_ROLES = SCHEDULE_ROLES
 STAFF_ROLES = {"coordinator", "hod", "dean", "basr_director", "coe_staff",
                "oric_admin", "university_admin", "super_admin"}
 VIVA_STAGE_MIN, VIVA_STAGE_MAX = 20, 22
+PKT = ZoneInfo("Asia/Karachi")
+
+
+def format_pkt(dt: datetime) -> str:
+    """Human time for emails/notifications: always Pakistan time with
+    AM/PM, never the stored UTC clock. Naive values are UTC (DB)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(PKT).strftime("%d %b %Y, %I:%M %p PKT")
 RESULT_EFFECTS = {  # outcome -> (to_order, new_status or None)
     "pass": (25, None),
     "pass_with_corrections": (24, None),
@@ -222,7 +232,7 @@ def schedule_viva(body: schemas.VivaScheduleCreate, db: Session = Depends(get_db
     _notify_viva(db, user, case, v, event_type="viva_scheduled",
                  title=f"Viva scheduled for {case.case_ref}",
                  body=(f"The viva voce for {case.case_ref} is scheduled for "
-                       f"{body.scheduled_at.strftime('%d %b %Y, %H:%M')}"
+                       f"{format_pkt(body.scheduled_at)}"
                        + (f" at {body.venue}" if body.venue else "")
                        + f" ({body.mode})."))
     db.commit()
@@ -254,7 +264,7 @@ def reschedule_viva(viva_id: str, body: schemas.VivaRescheduleRequest,
     _notify_viva(db, user, case, v, event_type="viva_rescheduled",
                  title=f"Viva rescheduled for {case.case_ref}",
                  body=(f"The viva for {case.case_ref} has moved to "
-                       f"{body.scheduled_at.strftime('%d %b %Y, %H:%M')}. "
+                       f"{format_pkt(body.scheduled_at)}. "
                        f"Reason: {body.reason}"))
     db.commit()
     db.refresh(v)

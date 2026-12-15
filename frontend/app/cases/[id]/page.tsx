@@ -1,4 +1,5 @@
 "use client";
+import { formatPkt } from "@/lib/datetime";
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import Shell from "@/components/Shell";
@@ -319,7 +320,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
               <p className="font-semibold text-navy-900">Stage SLA: {st?.slaDays ?? 0} days</p>
               <p className="text-sm text-muted">{c.stageEnteredAt ? `In stage since ${c.stageEnteredAt.slice(0, 10)} · SLA deadline ${deadline}` : "Stage entry date not recorded yet"}</p>
               <p className="mt-2 text-xs text-muted">Owner: {st?.ownerRole} · Escalates to: {st?.escalationRole}</p>
-              {liveViva ? <p className="mt-2 text-sm text-muted">Viva: {new Date(liveViva.scheduled_at).toLocaleString()}, {liveViva.venue ?? liveViva.mode}{liveViva.result ? ` — ${liveViva.result.outcome.replace(/_/g, " ")}` : ` (${liveViva.status})`}</p> : viva ? <p className="mt-2 text-sm text-muted">Viva: {viva.date} {viva.time}, {viva.venue}{viva.outcome ? ` — ${viva.outcome}` : ""}</p> : null}
+              {liveViva ? <p className="mt-2 text-sm text-muted">Viva: {formatPkt(liveViva.scheduled_at)}, {liveViva.venue ?? liveViva.mode}{liveViva.result ? ` — ${liveViva.result.outcome.replace(/_/g, " ")}` : ` (${liveViva.status})`}</p> : viva ? <p className="mt-2 text-sm text-muted">Viva: {viva.date} {viva.time}, {viva.venue}{viva.outcome ? ` — ${viva.outcome}` : ""}</p> : null}
             </Card>
             <Card className="p-5 lg:col-span-3">
               <h2 className="text-[20px] font-semibold text-navy-900">Advance the case</h2>
@@ -594,7 +595,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
             <h2 className="text-[20px] font-semibold text-navy-900">Examiner &amp; Viva</h2>
             {liveViva ? (
               <div className="mt-3 text-sm">
-                <p className="font-medium text-navy-900">Viva: {new Date(liveViva.scheduled_at).toLocaleString()} · {liveViva.mode.replace(/_/g, " ")}{liveViva.venue ? ` · ${liveViva.venue}` : ""}</p>
+                <p className="font-medium text-navy-900">Viva: {formatPkt(liveViva.scheduled_at)} · {liveViva.mode.replace(/_/g, " ")}{liveViva.venue ? ` · ${liveViva.venue}` : ""}</p>
                 {liveViva.panel.length ? <p className="text-muted">Panel: {liveViva.panel.map((p) => p.name).join(", ")}</p> : null}
                 <p className="text-muted">Status: {liveViva.status}{liveViva.result ? ` · Result: ${liveViva.result.outcome.replace(/_/g, " ")}${liveViva.result.corrections_required ? ` — Corrections: ${liveViva.result.corrections_required}` : ""}` : ""}</p>
                 {liveViva.result ? <p className="mt-1"><SealBadge configured={liveViva.result.seal_configured} sealed={liveViva.result.sealed} /></p> : null}

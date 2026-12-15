@@ -7,6 +7,7 @@ import Link from "next/link";
 import { api, type ExaminerAssignment, type ExaminerDirectoryEntry,
   type EvaluationOut, type SubmissionOut, type VivaSchedule } from "@/lib/api-client";
 import { useStore, visibleCases } from "@/lib/store";
+import { formatPkt, pktLocalToIso } from "@/lib/datetime";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty, Loading, SealBadge } from "@/components/ui";
 
 const err = (e: unknown) => (e instanceof Error ? e.message : "Request failed.");
@@ -271,7 +272,7 @@ export function VivaLive() {
                 {eligible.length === 0 ? <option value="">No case is at the viva stages yet</option> : null}
               </select>
             </Field>
-            <Field label="Date and time">
+            <Field label="Date and time (Pakistan time)" hint="Pakistan time (PKT). Check AM/PM in the picker — 12:16 AM is just after midnight, 12:16 PM is midday.">
               <input className={inputCls} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
             </Field>
             <Field label="Mode">
@@ -292,7 +293,7 @@ export function VivaLive() {
           <div className="px-5 pb-4">
             <Btn disabled={!selectedCase || !when || busy === "schedule"}
               onClick={() => void act("schedule", () => api.scheduleViva({
-                case_id: selectedCase, scheduled_at: new Date(when).toISOString(), mode,
+                case_id: selectedCase, scheduled_at: pktLocalToIso(when), mode,
                 venue: venue || undefined,
                 panel_user_ids: [], panel_names: panelNames.split(",").map((s) => s.trim()).filter(Boolean),
               }), "Viva scheduled. Student, supervisor and panel were notified in-app.")}>
@@ -315,7 +316,7 @@ export function VivaLive() {
                       {v.case_ref ?? "Case"} — {v.case_title ?? ""}
                     </Link>
                     <p className="text-xs text-muted">
-                      {new Date(v.scheduled_at).toLocaleString()} · {v.mode.replace(/_/g, " ")}
+                      {formatPkt(v.scheduled_at)} · {v.mode.replace(/_/g, " ")}
                       {v.venue ? ` · ${v.venue}` : ""}
                       {v.panel.length ? ` · Panel: ${v.panel.map((p) => p.name).join(", ")}` : ""}
                     </p>
@@ -370,10 +371,10 @@ export function VivaLive() {
                       </Btn>
                       <Btn variant="secondary" disabled={busy === `re-${v.id}`}
                         onClick={() => {
-                          const next = window.prompt("New date and time (YYYY-MM-DDTHH:MM):") ?? "";
+                          const next = window.prompt("New date and time, Pakistan time, 24-hour (YYYY-MM-DDTHH:MM; 00:16 = 12:16 AM):") ?? "";
                           const reason = next ? (window.prompt("Reason for rescheduling (required):") ?? "") : "";
                           if (next && reason.trim()) void act(`re-${v.id}`,
-                            () => api.rescheduleViva(v.id, new Date(next).toISOString(), reason.trim()),
+                            () => api.rescheduleViva(v.id, pktLocalToIso(next), reason.trim()),
                             "Viva rescheduled; parties notified.");
                         }}>
                         Reschedule…
