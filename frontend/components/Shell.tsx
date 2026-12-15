@@ -133,6 +133,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     }
   }, [store]);
 
+  // Roles granted since login (e.g. by an admin in another tab/device)
+  // must take effect without refresh or re-login: refresh the session
+  // on navigation and when the tab regains focus, and refetch live data
+  // on focus so buttons/capabilities reflect the current state.
+  const lastFocusSync = useRef(0);
+  useEffect(() => {
+    if (isLiveBackend && store.user) void store.refreshSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    const onFocus = () => {
+      if (!store.user || Date.now() - lastFocusSync.current < 15000) return;
+      lastFocusSync.current = Date.now();
+      void store.syncLiveData();
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.user?.email]);
+
   useEffect(() => {
     const close = (e: MouseEvent) => { if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false); };
     document.addEventListener("mousedown", close);

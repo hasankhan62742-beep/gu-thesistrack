@@ -133,6 +133,10 @@ interface StoreApi extends StoreState {
   /** Refresh top-bar identity (name, avatar, designation) from /auth/me.
    *  Pass the payload returned by a profile save to update instantly. */
   refreshIdentity: (me?: UserMe) => Promise<void>;
+  /** Rotate the refresh token so a role granted since login (roles live
+   *  in the JWT) takes effect without logout/login, then reload identity
+   *  + roles from /auth/me. Throttled; pass force after editing own roles. */
+  refreshSession: (force?: boolean) => Promise<void>;
   /** Upload a real file to the API (live mode only). Returns the server verdict. */
   uploadDocumentLive: (file: File, caseId: string, category: string) => Promise<{ ok: boolean; error?: string }>;
   /** Explicit opt-in (demo mode only): load the fictional seed. Never automatic. */
@@ -173,6 +177,12 @@ interface StoreApi extends StoreState {
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
+
+// Session-refresh throttle (module-level so every store instance shares
+// it): token rotation is rate-limited server-side (30/min), and focus /
+// navigation events can fire in bursts.
+let lastSessionRefreshAt = 0;
+let sessionRefreshInFlight: Promise<void> | null = null;
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<StoreState>(initialState);
@@ -285,10 +295,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const data = me ?? await apiClient.me();
           setState((s) => {
             if (!s.user) return s;
+            // Keep the current primary role if still held (stable menus);
+            // roles themselves always come from the server payload.
+            const roles = data.roles?.length ? data.roles : (s.user.roles ?? [s.user.role]);
+            const role = (roles.includes(s.user.role) ? s.user.role : roles[0]) as RoleId;
             return {
               ...s,
               user: {
-                ...s.user,
+                ...s.user, role, roles,
+                roleLabel: ROLE_LABELS[role] ?? role.replace(/_/g, " "),
                 name: data.full_name && data.full_name !== data.email ? data.full_name : s.user.name,
                 avatarUrl: data.profile?.avatar_data_url ?? null,
                 designation: data.profile?.designation ?? undefined,
@@ -297,8 +312,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           });
         } catch { /* best-effort: initials fallback stays */ }
       },
+      refreshSession: async (force = false) => {
+        if (!isLiveBackend || !state.user) return;
+        if (sessionRefreshInFlight) return sessionRefreshInFlight;
+        if (!force && Date.now() - lastSessionRefreshAt < 15000) return;
+        lastSessionRefreshAt = Date.now();
+        sessionRefreshInFlight = (async () => {
+          try {
+            // Roles are embedded in the access JWT; /auth/refresh
+            // re-reads them from the DB, so rotating picks up grants
+            // made since login — no logout/login or page refresh.
+            await apiClient.refreshTokens();
+            await built.refreshIdentity();
+          } catch { /* keep current session; next focus/navigation retries */ }
+          finally { sessionRefreshInFlight = null; }
+        })();
+        return sessionRefreshInFlight;
+      },
       syncLiveData: async () => {
         if (!isLiveBackend) return;
+        // Pick up roles granted since login first (throttled inside),
+        // so the refetched data/buttons are scoped by current roles.
+        await built.refreshSession();
         setState((s) => ({ ...s, syncing: true }));
         try {
           const [cases, notifications, reports, meetings, tickets, docs, queue, decisions, submissions, vivas, evaluations] = await Promise.all([

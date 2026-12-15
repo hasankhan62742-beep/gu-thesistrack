@@ -145,14 +145,23 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
   // is ever rendered as if it worked.
   const [caps, setCaps] = useState<CaseCapabilities | null>(null);
   const [capsError, setCapsError] = useState("");
+  const rolesKey = (store.user?.roles ?? []).join(",");
   useEffect(() => {
     if (!isLiveBackend) return;
     let cancelled = false;
-    apiClient.getCaseCapabilities(id)
-      .then((c) => { if (!cancelled) setCaps(c); })
-      .catch((e) => { if (!cancelled) setCapsError(e instanceof Error ? e.message : "Could not load capabilities."); });
-    return () => { cancelled = true; };
-  }, [id]);
+    const loadCaps = () => {
+      apiClient.getCaseCapabilities(id)
+        .then((c) => { if (!cancelled) setCaps(c); })
+        .catch((e) => { if (!cancelled) setCapsError(e instanceof Error ? e.message : "Could not load capabilities."); });
+    };
+    loadCaps();
+    // Buttons must enable without a page refresh when roles/assignment
+    // change elsewhere: refetch capabilities when the tab regains focus
+    // (Shell refreshes the session first) and whenever roles change.
+    const onFocus = () => loadCaps();
+    window.addEventListener("focus", onFocus);
+    return () => { cancelled = true; window.removeEventListener("focus", onFocus); };
+  }, [id, rolesKey]);
   // Persisted case comments (live mode).
   useEffect(() => {
     if (isLiveBackend) void store.loadCaseComments(id);
@@ -460,6 +469,7 @@ export default function CaseDetailPage({ params }: { params: Promise<{ id: strin
                           co_supervisor_id: (assignCo ?? c.coSupervisorId ?? "") || null,
                         });
                         await store.syncLiveData();
+                        void apiClient.getCaseCapabilities(id).then(setCaps).catch(() => {});
                         setAssignMsg("Supervisor assignment saved. The student and supervisor have been notified in-app.");
                       } catch (e) {
                         setAssignError(e instanceof Error ? e.message : "Assignment failed.");

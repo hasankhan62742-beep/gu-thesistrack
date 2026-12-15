@@ -51,6 +51,12 @@ export default function AdminPage() {
       const updated = await apiClient.updateUserRoles(u.id, roleDraft);
       setLiveUsers((rows) => (rows ?? []).map((r) => (r.id === u.id ? updated : r)));
       setEditingId(null);
+      // Editing your own roles: rotate the session now so the new roles
+      // (and their buttons/menus) apply immediately, no re-login.
+      if (store.user && updated.email === store.user.email) {
+        await store.refreshSession(true);
+        await store.syncLiveData();
+      }
       setSaved(`Roles updated for ${u.email}.`);
     } catch (e) {
       setUsersError(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "Could not update roles.");
