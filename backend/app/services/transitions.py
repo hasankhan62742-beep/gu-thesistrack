@@ -44,18 +44,21 @@ DECIDABLE_STATUSES = {"submitted", "under_review"}
 CLOSED_STATUSES = {"rejected", "completed"}
 ADMIN_ROLES = {"university_admin", "super_admin"}
 
-# Workflow required-document keys -> verifiable evidence. Keys with no
-# document category in the upload system (topic_proposal,
-# recommendation_letter) cannot be verified yet and do not hard-block;
-# the rest must exist on the case. Accepted submissions count as
+# Workflow required-document keys -> verifiable evidence. All are
+# uploadable in Document Center; topic_proposal/recommendation_letter
+# stay non-blocking (topic is submitted in-app, recommendation is
+# recorded by the department) so existing flows do not hard-stop. Accepted submissions count as
 # evidence for their kind; a submitted examiner evaluation satisfies
 # evaluation_report and a recorded viva result satisfies viva_result.
 _DOC_CATEGORY = {
     "synopsis": "synopsis",
     "thesis_draft": "thesis",
     "thesis_final": "thesis",
-    "corrected_thesis": "thesis",
+    "corrected_thesis": "corrected_thesis",
     "similarity_report": "similarity_report",
+    "progress_report": "progress_report",
+    "evaluation_report": "evaluation_report",
+    "viva_result": "viva_result",
 }
 
 
@@ -126,10 +129,20 @@ def actor_can_act_on_stage(db: Session, user: CurrentUser, case,
 def missing_required_docs(db: Session, case, stage: wf.StageDef) -> list[str]:
     missing: list[str] = []
     for key in stage.required_documents:
-        if key == "progress_report":
-            exists = db.query(models.ProgressReport).filter(
-                models.ProgressReport.case_id == case.id,
-                models.ProgressReport.tenant_id == case.tenant_id).first()
+        if key in ("progress_report", "evaluation_report", "viva_result"):
+            _model = {"progress_report": models.ProgressReport,
+                      "evaluation_report": models.EvaluationReport,
+                      "viva_result": models.VivaResult}[key]
+            _q = db.query(_model).filter(
+                _model.case_id == case.id,
+                _model.tenant_id == case.tenant_id)
+            if key == "evaluation_report":
+                _q = _q.filter(models.EvaluationReport.status == "submitted")
+            exists = _q.first() or db.query(models.ThesisDocument).filter(
+                models.ThesisDocument.case_id == case.id,
+                models.ThesisDocument.tenant_id == case.tenant_id,
+                models.ThesisDocument.category == _DOC_CATEGORY[key],
+                models.ThesisDocument.deleted_at.is_(None)).first()
             if not exists:
                 missing.append(key)
         elif key == "basr_decision":
@@ -140,24 +153,14 @@ def missing_required_docs(db: Session, case, stage: wf.StageDef) -> list[str]:
                     ["approved", "approved_with_conditions"])).first()
             if not exists:
                 missing.append(key)
-        elif key == "evaluation_report":
-            exists = db.query(models.EvaluationReport).filter(
-                models.EvaluationReport.case_id == case.id,
-                models.EvaluationReport.tenant_id == case.tenant_id,
-                models.EvaluationReport.status == "submitted").first()
-            if not exists:
-                missing.append(key)
-        elif key == "viva_result":
-            exists = db.query(models.VivaResult).filter(
-                models.VivaResult.case_id == case.id,
-                models.VivaResult.tenant_id == case.tenant_id).first()
-            if not exists:
-                missing.append(key)
         elif key in _DOC_CATEGORY:
+            _cats = [_DOC_CATEGORY[key]]
+            if key == "corrected_thesis":
+                _cats.append("thesis")  # pre-existing uploads used "thesis"
             exists = db.query(models.ThesisDocument).filter(
                 models.ThesisDocument.case_id == case.id,
                 models.ThesisDocument.tenant_id == case.tenant_id,
-                models.ThesisDocument.category == _DOC_CATEGORY[key],
+                models.ThesisDocument.category.in_(_cats),
                 models.ThesisDocument.deleted_at.is_(None)).first()
             if not exists:
                 # An ACCEPTED submission of the matching kind is

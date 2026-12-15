@@ -6,13 +6,18 @@ import { api, isLiveBackend } from "@/lib/api-client";
 import { Card, CardHeader, Btn, Badge, Field, inputCls, Empty } from "@/components/ui";
 import { Upload, FileText, Download } from "lucide-react";
 
-const CATEGORIES = ["Synopsis", "Thesis draft", "Final thesis", "Similarity report", "Declaration", "Annexure", "Minutes", "Progress report", "Other"];
-/** UI label -> API category. "Progress report" and "Other" have no API
- *  document category, so live uploads require one of the mapped kinds. */
+const CATEGORIES = ["Synopsis", "Thesis draft", "Final thesis", "Corrected thesis", "Similarity report", "Evaluation report", "Viva result", "Topic proposal", "Recommendation letter", "Progress report", "Declaration", "Annexure", "Minutes", "Other"];
+/** UI label -> API category. Every workflow required-document kind is
+ *  uploadable here; only "Other" has no API category. */
 const API_CATEGORY: Record<string, string> = {
   Synopsis: "synopsis", "Thesis draft": "thesis", "Final thesis": "thesis",
+  "Corrected thesis": "corrected_thesis",
   Declaration: "declaration", Annexure: "annexure",
   "Similarity report": "similarity_report", Minutes: "minutes",
+  "Evaluation report": "evaluation_report", "Viva result": "viva_result",
+  "Topic proposal": "topic_proposal",
+  "Recommendation letter": "recommendation_letter",
+  "Progress report": "progress_report",
 };
 const MAX_MB_LIVE = 25;
 const MAX_MB_DEMO = 10;

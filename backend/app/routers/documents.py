@@ -45,7 +45,12 @@ ALLOWED_MIME = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
-ALLOWED_CATEGORIES = {"synopsis", "thesis", "declaration", "annexure", "minutes", "similarity_report"}
+ALLOWED_CATEGORIES = {
+    "synopsis", "thesis", "declaration", "annexure", "minutes",
+    "similarity_report", "topic_proposal", "recommendation_letter",
+    "progress_report", "evaluation_report", "viva_result",
+    "corrected_thesis",
+}
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "25"))
 MAX_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 SIGNED_URL_TTL_SECONDS = 300
