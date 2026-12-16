@@ -5,6 +5,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { pushToast } from "./toast";
+import { playNotificationChime } from "./notification-sound";
 import { api as apiClient, isLiveBackend, isDemoMode, decodeJwtPayload, hasStoredSession, MfaRequiredError, EmailNotVerifiedError, ROLE_LABELS, type TokenResponse, type UserMe } from "./api-client";
 import { STAGES, COMPLIANCE_RULES, type ResearchCase, type RoleId, type WorkflowStage, type ComplianceRule } from "./catalog";
 export interface DemoAccount { username: string; role: RoleId; roleLabel: string; name: string; email: string; studentId?: string; supervisorId?: string }
@@ -134,6 +135,9 @@ interface StoreApi extends StoreState {
   verifyMfaLive: (mfaToken: string, totpCode: string, email: string) => Promise<{ ok: boolean; error?: string }>;
   /** Pull cases/notifications/progress/meetings/tickets/documents from the API. */
   syncLiveData: () => Promise<void>;
+  /** Lightweight notifications-only refresh (polled while the app is
+   *  open so a new notification chimes without a manual refresh). */
+  pollNotifications: () => Promise<void>;
   /** Refresh top-bar identity (name, avatar, designation) from /auth/me.
    *  Pass the payload returned by a profile save to update instantly. */
   refreshIdentity: (me?: UserMe) => Promise<void>;
@@ -187,6 +191,30 @@ const StoreContext = createContext<StoreApi | null>(null);
 // navigation events can fire in bursts.
 let lastSessionRefreshAt = 0;
 let sessionRefreshInFlight: Promise<void> | null = null;
+
+// Notification chime bookkeeping: remember which notification ids the
+// signed-in user has already seen this session. The first load after
+// login/reload only sets the baseline (no chime for old unread items);
+// a later load containing a brand-new unread id plays the chime once.
+let notifBaselineUser: string | null = null;
+let knownNotifIds = new Set<string>();
+
+function resetNotificationBaseline(): void {
+  notifBaselineUser = null;
+  knownNotifIds = new Set();
+}
+
+function noteNotifications(userEmail: string | undefined, mapped: AppNotification[]): void {
+  if (!userEmail) return;
+  if (notifBaselineUser !== userEmail) {
+    notifBaselineUser = userEmail;
+    knownNotifIds = new Set(mapped.map((n) => n.id));
+    return;
+  }
+  const fresh = mapped.filter((n) => !n.read && !knownNotifIds.has(n.id));
+  knownNotifIds = new Set(mapped.map((n) => n.id));
+  if (fresh.length > 0) playNotificationChime();
+}
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<StoreState>(initialState);
@@ -243,6 +271,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
      *  builds the session user from the JWT claims + /auth/me and records
      *  the login in the local audit trail. */
     const completeLiveLogin = async (tok: TokenResponse, email: string) => {
+      resetNotificationBaseline();
       const claims = decodeJwtPayload(tok.access_token);
       const me = await apiClient.me().catch(() => null);
       const roles = (Array.isArray(claims.roles) ? claims.roles : tok.roles) as string[];
@@ -377,6 +406,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             const m = content.match(new RegExp(`${label} (\\d+)%`));
             return m ? Number(m[1]) : 0;
           };
+          const mappedNotifications: AppNotification[] = notifications.map((n) => ({
+            id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
+            eventType: n.event_type, channel: n.channel, title: n.title, body: n.body,
+            status: n.status, read: n.read_at !== null, createdAt: n.created_at ?? "", simulated: false,
+          }));
+          noteNotifications(state.user?.email, mappedNotifications);
           setState((s) => ({
             ...s,
             cases: mappedCases, syncing: false,
@@ -389,11 +424,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               remarks: d.remarks ?? "", conditions: d.conditions ?? undefined,
               date: d.decision_date, sealConfigured: d.seal_configured, sealed: d.sealed,
             })),
-            notifications: notifications.map((n) => ({
-              id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
-              eventType: n.event_type, channel: n.channel, title: n.title, body: n.body,
-              status: n.status, read: n.read_at !== null, createdAt: n.created_at ?? "", simulated: false,
-            })),
+            notifications: mappedNotifications,
             progressReports: reports.map((r) => ({
               id: r.id, caseId: r.case_id, caseRef: refOf(r.case_id), period: r.period_label,
               literature: pct(r.content, "Literature"), methodology: pct(r.content, "Methodology"),
@@ -424,6 +455,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState((s) => ({ ...s, syncing: false }));
           pushToast(`Could not load live data: ${e instanceof Error ? e.message : "API error"}`, "error");
         }
+      },
+      pollNotifications: async () => {
+        if (!isLiveBackend || !state.user) return;
+        try {
+          const rows = await apiClient.listNotifications();
+          const refOf = (caseId: string) => state.cases.find((x) => x.id === caseId)?.caseRef ?? "";
+          const mapped: AppNotification[] = rows.map((n) => ({
+            id: n.id, userId: n.user_id, caseId: n.case_id ?? "", caseRef: refOf(n.case_id ?? ""),
+            eventType: n.event_type, channel: n.channel, title: n.title, body: n.body,
+            status: n.status, read: n.read_at !== null, createdAt: n.created_at ?? "", simulated: false,
+          }));
+          noteNotifications(state.user.email, mapped);
+          setState((s) => ({ ...s, notifications: mapped }));
+        } catch { /* transient poll failure: next poll retries silently */ }
       },
       uploadDocumentLive: async (file, caseId, category) => {
         if (!isLiveBackend) return { ok: false, error: "Live backend not configured." };
@@ -462,7 +507,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           "demo_data_loaded", "Demo data loaded by explicit user choice (Load demo data). Fictional data — DEMO, not real records."));
         pushToast("Demo data loaded — 15 fictional GU cases, 25 scholars, 8 supervisors. Clearly labelled DEMO.", "success");
       },
-      logout: () => { try { apiClient.logout(); } catch { /* ignore */ } try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } setState(initialState()); },
+      logout: () => { resetNotificationBaseline(); try { apiClient.logout(); } catch { /* ignore */ } try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } setState(initialState()); },
       switchRole: (username, accounts) => {
         if (!isDemoMode) { pushToast("Your role comes from your account.", "error"); return; }
         const acc = (accounts ?? []).find((a) => a.username === username);

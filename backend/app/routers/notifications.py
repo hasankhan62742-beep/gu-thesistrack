@@ -23,14 +23,17 @@ _service = NotificationService()
 def list_notifications(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                        db: Session = Depends(get_db),
                        user: CurrentUser = Depends(get_current_user)):
-    """Stored in-app notifications for this tenant (students: their own only).
+    """The caller's OWN stored in-app notifications.
 
+    Notifications are personal: every role (admin included) sees only
+    rows addressed to them. Returning other users' rows to managers
+    made the unread badge count notifications the caller could never
+    mark read, so the badge never cleared.
     Rows are written by the notification service when events fire; an empty
     production database returns [] — never fabricated notifications."""
-    q = db.query(models.Notification).filter(models.Notification.tenant_id == user.tenant_id)
-    if not ({"university_admin", "super_admin", "coordinator"} & set(user.roles)):
-        # Default-deny (audit H2): only notification managers see all.
-        q = q.filter(models.Notification.user_id == user.id)
+    q = db.query(models.Notification).filter(
+        models.Notification.tenant_id == user.tenant_id,
+        models.Notification.user_id == user.id)
     rows = (q.order_by(models.Notification.created_at.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
     return [{"id": r.id, "user_id": r.user_id, "case_id": r.case_id, "event_type": r.event_type,

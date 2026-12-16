@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Shell from "@/components/Shell";
 import { api, isLiveBackend } from "@/lib/api-client";
 import { useStore } from "@/lib/store";
@@ -25,6 +25,16 @@ export default function NotificationsPage() {
   }, [canViewEscalation]);
   const list = store.notifications.filter((n) => filter === "all" ? true : filter === "unread" ? !n.read : n.channel === filter);
   const unread = store.notifications.filter((n) => !n.read).length;
+
+  // Opening this page means the notifications have been seen: mark them
+  // read once so the top-bar badge clears instead of staying stuck.
+  const autoReadDone = useRef(false);
+  useEffect(() => {
+    if (autoReadDone.current || unread === 0) return;
+    autoReadDone.current = true;
+    void store.markAllNotificationsRead();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unread]);
 
   const simulate = (e: React.FormEvent) => {
     e.preventDefault();

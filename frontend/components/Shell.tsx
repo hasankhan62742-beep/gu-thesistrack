@@ -10,6 +10,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore, visibleCases, type DemoAccount } from "@/lib/store";
 import { isLiveBackend, isDemoMode } from "@/lib/api-client";
+import {
+  installNotificationSoundUnlock, isNotificationSoundMuted,
+  playNotificationChime, setNotificationSoundMuted,
+} from "@/lib/notification-sound";
 import type { RoleId, Tenant } from "@/lib/catalog";
 import {
   LayoutDashboard, FolderKanban, FileText, Send, TrendingUp, GraduationCap,
@@ -17,7 +21,7 @@ import {
   BarChart3, Settings, ScrollText, BookMarked, FlaskConical, LogOut, RotateCcw,
   Users, Building2, Route, ClipboardList, CalendarDays, Gavel, FileCheck2,
   Search, ChevronLeft, ChevronRight, ChevronDown, Menu, Lock, X, KeyRound,
-  UserRound,
+  UserRound, Volume2, VolumeX,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -114,6 +118,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     void import("@/lib/seed").then((m) => { setDemoAccounts(m.DEMO_ACCOUNTS); setDemoTenants(m.TENANTS); });
   }, []);
   const [searchFocus, setSearchFocus] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(false);
+  useEffect(() => { setSoundMuted(isNotificationSoundMuted()); }, []);
+  const toggleSound = () => {
+    const next = !soundMuted;
+    setSoundMuted(next);
+    setNotificationSoundMuted(next);
+    // Turning sound on also unlocks audio and confirms with a chime.
+    if (!next) playNotificationChime();
+  };
   const profileRef = useRef<HTMLDivElement>(null);
   const unread = store.notifications.filter((n) => !n.read).length;
   const role = store.user?.role;
@@ -159,6 +172,19 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.user?.email]);
+
+  // Notification chime: unlock audio on first interaction (browser
+  // autoplay rule), then poll notifications every 30s while the tab is
+  // visible so a new notification arrives with a sound, no refresh.
+  useEffect(() => { installNotificationSoundUnlock(); }, []);
+  useEffect(() => {
+    if (!isLiveBackend || !store.user) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void store.pollNotifications();
+    }, 30000);
+    return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.user?.email]);
 
@@ -305,6 +331,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 </div>
               ) : null}
             </div>
+
+            <button type="button" onClick={toggleSound}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-ink hover:bg-paper"
+              aria-label={soundMuted ? "Notification sound off — turn on" : "Notification sound on — turn off"}
+              title={soundMuted ? "Notification sound: off" : "Notification sound: on"}>
+              {soundMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
 
             <Link href="/notifications" className="relative grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-ink hover:bg-paper" aria-label={`Notifications, ${unread} unread`}>
               <Bell className="h-4 w-4" />

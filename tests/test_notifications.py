@@ -27,7 +27,19 @@ def test_notifications_list_scoped(api):
     assert len(client.get("/api/v1/notifications", headers=stu1_h()).json()) == 1
     assert client.get("/api/v1/notifications", headers=stu2_h()).json() == []
     assert client.get("/api/v1/notifications", headers=other_h()).json() == []
-    assert len(client.get("/api/v1/notifications", headers=admin_h()).json()) == 1
+    # Notifications are personal: even admin sees only their own rows,
+    # so the unread badge can always be cleared by marking read.
+    assert client.get("/api/v1/notifications", headers=admin_h()).json() == []
+
+
+def test_read_all_clears_unread_badge(api):
+    client, db, ids = api
+    rows = client.get("/api/v1/notifications", headers=stu1_h()).json()
+    assert sum(1 for r in rows if r["read_at"] is None) == 1
+    res = client.post("/api/v1/notifications/read-all", headers=stu1_h())
+    assert res.status_code == 200 and res.json()["updated"] == 1
+    rows = client.get("/api/v1/notifications", headers=stu1_h()).json()
+    assert sum(1 for r in rows if r["read_at"] is None) == 0
 
 
 def test_notifications_empty_db_returns_empty_list(api):
